@@ -4908,7 +4908,7 @@ function circle(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,TAU);}
 const PHOSPHOR_PADDING=32,PHOSPHOR_BRIGHTNESS_LIMIT=.62;
 let phosphorImage,phosphorPaint;
 let phosphorTime=0,phosphorDecayTime=0,phosphorExposure=0,phosphorFadeRemaining=0;
-let phosphorMap,phosphorWorldWidth,phosphorWorldHeight,combatLight=1;
+let phosphorMap,phosphorWorldWidth,phosphorWorldHeight,combatLight=1,bulletLight=1;
 
 function clearPhosphor(){
  if(!phosphorImage){
@@ -5385,7 +5385,7 @@ function drawBullet(b,fade=null,alpha=1,view=null){
   for(let i=b.motionSegments.length-1;i>=0;i--){const s=b.motionSegments[i];if(alpha<s.from||alpha>=s.to)continue;const t=clamp((alpha-s.from)/(s.to-s.from),0,1);x=s.x0+(s.x1-s.x0)*t;y=s.y0+(s.y1-s.y0)*t;solid=s.solid;travel=Number.isFinite(s.travel0)?s.travel0+(s.travel1-s.travel0)*t:(b.prevTravel??travel)+(travel-(b.prevTravel??travel))*alpha;break;}
  }else if(alpha<1){x=(b.px??x)+(x-(b.px??x))*alpha;y=(b.py??y)+(y-(b.py??y))*alpha;}
  const charge=solid?(fade===null?projectileDamage(b,travel):b.fadeDamage??projectileDamage(b)):0;
- const fadeScale=combatLight*(fade===null?1:clamp(fade,0,1));
+ const fadeScale=bulletLight*(fade===null?1:clamp(fade,0,1));
  const team=b.team===0?0:1,palette=BULLET_COLORS[team],color=solid?palette.solid:palette.ghost;
  if(cfg.phosphor&&solid&&fade===null&&phosphorExposure>0){
   const speed=Math.hypot(b.vx??0,b.vy??0);
@@ -5820,7 +5820,9 @@ function render(alpha=1,dt=0){
  if(cfg.phosphor){
   const active=state==='running'||state==='ending';
   beginPhosphorFrame(dt,active);
-  combatLight=active ? .943-.032*Math.sin(phosphorTime*78)-.023*Math.sin(phosphorTime*127):1;
+  const flicker=active ? .032*Math.sin(phosphorTime*19.5)+.023*Math.sin(phosphorTime*31.75):0;
+  combatLight=active ? .943-flicker : 1;
+  bulletLight=active ? .9-flicker*(.1/.055) : 1;
   ctx.fillStyle=C.bg;ctx.fill(drawing.floor);
   worldPaint.save();worldPaint.clip(drawing.floor);
   if(perspective){labelContext.save();clipPerspectiveFloor(drawing.floorPoints,view);}
@@ -6504,7 +6506,7 @@ function applyPhosphorMode(){
   preparePhosphorSprites();
   clearPhosphor();phosphorTime=0;
  }else{
-  phosphorExposure=0;phosphorFadeRemaining=0;combatLight=1;
+  phosphorExposure=0;phosphorFadeRemaining=0;combatLight=bulletLight=1;
  }
  renderDirty=true;
 }
@@ -6559,3 +6561,8 @@ if(new URLSearchParams(location.search).has('test'))Object.assign(window.__field
 </script>
 </body>
 </html>
+
+<!--
+    Created in collaboration with AI.
+    刘劲 (Jing Liu), 2026
+-->
