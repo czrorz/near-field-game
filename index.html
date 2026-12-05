@@ -4871,7 +4871,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const MAX_TIP_DEPTH = 9;
   const TIP_LODGING_DEPTH = 2;
   const TIP_RELEASE_GAP = 3;
-  const MIN_HIT_ALIGNMENT = .42;
+  const TIP_FIRST_ALIGNMENT = .42;
   const TIP_GUIDE_ACCELERATION = 365;
   const TISSUE_STIFFNESS = 1750;
   const DAMAGE_PER_IMPULSE = 9;
@@ -5225,7 +5225,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
         // A point-first entry or an embedded point is handled by the tip contact solver.
         const toward = (a.x - b.x) * nx + (a.y - b.y) * ny;
         const length = Math.hypot(b.x - a.x, b.y - a.y);
-        if (actor.tipContact?.embedded || toward >= MIN_HIT_ALIGNMENT * length) continue;
+        if (actor.tipContact?.embedded || toward >= TIP_FIRST_ALIGNMENT * length) continue;
       }
       const aWeight = 1 - t;
       const inverseMass = aWeight ** 2 * a.invMass + t ** 2 * b.invMass;
@@ -5329,6 +5329,15 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     }
     const nx = radius > 1e-6 ? endX / radius : startRadius > 1e-6 ? startX / startRadius : 1;
     const ny = radius > 1e-6 ? endY / radius : startRadius > 1e-6 ? startY / startRadius : 0;
+    const inwardTravel = Math.max(0, Math.min(startRadius, BODY_RADIUS) - radius);
+    const armorLoss = inwardTravel > 0 ? 1 - tipAlignment(attacker, 1, nx, ny) ** 2 : 0;
+    if (armorLoss > 0) {
+      // Oblique contact loses inward travel and speed before tissue damage is measured.
+      radius += inwardTravel * armorLoss;
+      const closing = Math.max(0, -((tip.vx - target.vx) * nx + (tip.vy - target.vy) * ny));
+      tip.vx += nx * closing * armorLoss;
+      tip.vy += ny * closing * armorLoss;
+    }
     let contact = attacker.tipContact;
     const grip = contact?.grip ?? 0;
     const startDepth = clamp(BODY_RADIUS - startRadius, 0, MAX_TIP_DEPTH);
@@ -5361,8 +5370,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     contact ??= { inside: false, embedded: false, grip: 0, pendingDamage: 0, mark: null };
     contact.inside = true;
     attacker.tipContact = contact;
-    const alignment = tipAlignment(attacker, 1, nx, ny);
-    if (depth >= TIP_LODGING_DEPTH && alignment >= MIN_HIT_ALIGNMENT) contact.embedded = true;
+    if (depth >= TIP_LODGING_DEPTH) contact.embedded = true;
     const depthRatio = depth / MAX_TIP_DEPTH;
     const rvx = tip.vx - target.vx;
     const rvy = tip.vy - target.vy;
@@ -5372,7 +5380,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const dampingImpulse = Math.max(0, -normalSpeed) * (1 - entryDrag);
     const springImpulse = depth * TISSUE_STIFFNESS * STEP;
     let nextNormal = normalSpeed + dampingImpulse + springImpulse;
-    if (limit !== null || radius <= innerRadius + 1e-6) nextNormal = Math.max(0, nextNormal);
+    if ((limit !== null && armorLoss === 0) || radius <= innerRadius + 1e-6) nextNormal = Math.max(0, nextNormal);
     if (contact.embedded) {
       nextNormal = normalSpeed > 0 ? Math.max(0, (radius - startRadius) / STEP) : Math.min(0, nextNormal);
     }
@@ -5385,11 +5393,9 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     // Tissue resistance over this step measures the inward load beyond the resting guide force.
     const effortImpulse = Math.max(0, contactImpulse - TIP_GUIDE_ACCELERATION * STEP);
     if (effortImpulse === 0) return 0;
-    const penetrationAlignment = Math.max(0, alignment - MIN_HIT_ALIGNMENT) / (1 - MIN_HIT_ALIGNMENT);
-    const pressure = effortImpulse * penetrationAlignment / STEP;
+    const pressure = effortImpulse / STEP;
     contact.grip = Math.max(contact.grip, pressure / (pressure + 3500));
-    if (alignment < MIN_HIT_ALIGNMENT) return 0;
-    return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * depthRatio * alignment, -normalSpeed);
+    return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * depthRatio, -normalSpeed);
   }
 
   function accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse, closing) {
