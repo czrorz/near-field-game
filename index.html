@@ -18,9 +18,12 @@ button:disabled{opacity:.4;cursor:default}
 .primary:hover{background:#c1d4ce}
 main{--arena-gap:8px;max-width:1200px;margin:auto}
 .top{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:6px;padding-bottom:var(--arena-gap)}
+.game-title{display:flex;align-items:center;gap:8px;min-width:0}
 h1{font-size:24px;line-height:30px;letter-spacing:4px;margin:0;font-weight:500;white-space:nowrap}
+#rope-mode{flex:none}
+#rope-mode[aria-pressed="true"] .rope-enter,#rope-mode[aria-pressed="false"] .rope-return{display:none}
 .tools{display:flex;align-items:center;gap:6px;grid-column:-2}
-.tools>button,.settings>summary{display:grid;place-items:center;width:32px;height:32px;padding:0}
+.tools>button,.settings>summary,#rope-mode{display:grid;place-items:center;width:32px;height:32px;padding:0}
 #language{font-size:11px;line-height:1}
 .top svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #pause[data-paused="true"] .pause-mark,#pause:not([data-paused="true"]) .play-mark,#sound[aria-pressed="false"] .sound-waves,#sound[aria-pressed="true"] .sound-mute{display:none}
@@ -169,18 +172,20 @@ html[lang="en"] h1{letter-spacing:.02em}
   #fullscreen{display:none}
   .overlay .dialog p{font-size:11px}
   .dialog h2{font-size:20px}
-  .tools>button,.settings>summary{width:30px;height:30px}
+  .tools>button,.settings>summary,#rope-mode{width:30px;height:30px}
   html[lang="en"] h1{font-size:18px}
 }
 @media(max-width:410px){
   .top{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}
   .top h1,html[lang="en"] h1{font-size:16px}
+  .game-title{gap:4px}
+  html[lang="en"] .game-title h1{min-width:0;white-space:normal;line-height:1.05}
   .tools{grid-area:1/2;justify-self:end}
   .match-options{grid-area:2/1 / 3/3;width:100%}
 }
 @media(max-width:340px){
   .tools{gap:3px}
-  .tools>button,.settings>summary{width:28px}
+  .tools>button,.settings>summary,#rope-mode{width:28px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (min-width:680px){
   .top{grid-template-columns:auto minmax(0,1fr) auto}
@@ -203,7 +208,7 @@ html[lang="en"] h1{letter-spacing:.02em}
 <body>
 <main>
  <header class="top">
-  <h1>近场</h1>
+  <div class="game-title"><h1>近场</h1><button id="rope-mode" type="button" aria-label="↗" aria-pressed="false"><svg class="rope-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M7 4h5v5"/></svg><svg class="rope-return" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button></div>
   <div class="match-options">
    <label class="sr-only" for="map">地图</label>
    <select id="map">
@@ -763,6 +768,7 @@ let implosionRequested=false,bulletMirrorRequested=false,dodgeRequested=false,bu
 const SKILL_INTERVAL=.5,skillReadyAt=new Map();
 const BULLET_PAUSE_STEPS=Math.round(1/STEP);
 let state='ready',roundMode,p,enemy,bullets=[],bulletFades=[],activationPreviewFades=[],effects=[],woundParticles=[],damageNumbers=[],damageNumberIds=[0,0],elapsed=0,kills=0,hits=0,intercepts=0,shots=0,enemyDelay=0;
+let previousShootingMap=null,ropeModeSelected=false,ropeStiffenRequested=false,ropeDuel=null;
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
 let roundWinHealthBonus=0;
@@ -895,6 +901,7 @@ const ENGLISH={
  "人机 · 困难": "Bot · Hard",
  "练习 · 固定靶": "Fixed target",
  "练习 · 移动靶": "Dodging target",
+ "本局结束": "Round complete",
  "重新开始": "Restart",
  "声音": "Sound",
  "声音已开启": "Sound on",
@@ -1044,6 +1051,7 @@ function updateSoundButton(){const button=$('sound');button.title=tr(cfg.sound?'
 function updateViewButton(){
  const button=$('view'),mode=headingView()?cfg.view:'world';
  const label=tr(mode==='perspective'?(cfg.obliqueAffineProjection?'斜俯视仿射':'斜俯视透视'):mode==='heading'?'随瞄准转动':'固定视角');
+ button.disabled=isRopeMode();
  button.dataset.view=mode;button.title=label;button.setAttribute('aria-label',label);
 }
 function applyLanguage(){
@@ -1177,14 +1185,14 @@ function resumeExistingAudio(allowMuted=false){
  try{if(audioCtx.state==='suspended'||audioCtx.state==='interrupted')audioCtx.resume().catch(()=>{});}catch{}
 }
 function queueAudioPreparation(afterPaint=false){
- if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
+ if(isRopeMode()||!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
  if(!(window.AudioContext||window.webkitAudioContext))return;
  if(impactAudio?.context===audioCtx&&audioCtx&&(!audioPreparation.requested||audioCtx.state==='running'))return;
  const generation=audioPreparation.generation;
  const prepare=()=>{
   if(generation!==audioPreparation.generation)return;
   audioPreparation.handle=null;audioPreparation.kind=null;
-  if(!cfg.sound||document.hidden)return;
+  if(isRopeMode()||!cfg.sound||document.hidden)return;
   try{prepareAudioDevice();if(audioPreparation.requested)resumeExistingAudio();}catch{}
  };
  if(afterPaint){
@@ -1199,18 +1207,18 @@ function queueAudioPreparation(afterPaint=false){
    });
   });
  }else if(typeof window.requestIdleCallback==='function'){
-  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare,{timeout:500});
+  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare);
  }else{
   audioPreparation.kind='timer';audioPreparation.handle=window.setTimeout(prepare,32);
  }
 }
 function deferAudioUnlock(){
- if(!cfg.sound)return;
+ if(isRopeMode()||!cfg.sound)return;
  audioPreparation.requested=true;
  cancelAudioPreparation();queueAudioPreparation(true);
 }
 function unlockAudio(allowMuted=false){
- if((!cfg.sound&&!allowMuted)||document.hidden)return;
+ if(isRopeMode()||(!cfg.sound&&!allowMuted)||document.hidden)return;
  try{if(ensureAudioContext())resumeExistingAudio(allowMuted);}catch{}
  if(cfg.sound){audioPreparation.requested=true;queueAudioPreparation(true);}
 }
@@ -1560,6 +1568,7 @@ function storePreviousActorPose(a){
  a.previousQx=a.qx;a.previousQy=a.qy;
 }
 function resizeActors(){
+ if(isRopeMode()){ropeDuel.copyActors(p,enemy);return;}
  const actors=[p,enemy,...(ending?.actors||[])].filter(Boolean);
  for(const actor of actors){syncActorRadius(actor);constrainActor(actor);}
  if(p&&enemy)separateActors(p,enemy);
@@ -1663,15 +1672,31 @@ function applyMouseMotion(dx,dy,relative=false){
  }
 }
 function losePad(){flushSettings();const used=moveSource==='pad'||aimSource==='pad';gamepadIndex=null;padPrev=[];padFireDown=false;cancelFireEvents('pad');rightAnchor=rightPrev={x:0,y:0,m:0};if(moveSource==='pad')moveSource='keyboard';if(aimSource==='pad')aimSource='mouse';refreshInput();if(used){pause();toast('手柄已断开');}}
+function selectedMatchMode(){return ropeModeSelected?'rope':$('mode').value;}
 function reset(run=false){
+ const nextMode=selectedMatchMode();
+ if(nextMode==='rope'&&!isRopeMode()){
+  previousShootingMap=mapId;
+  setMap('open');
+  cancelAudioPreparation();
+ }else if(nextMode!=='rope'&&isRopeMode()){
+  setMap(previousShootingMap??'open');
+  previousShootingMap=null;
+ }
+ roundMode=nextMode;
+ $('map').value=mapId;$('map').disabled=isRopeMode();
+ $('mode').disabled=isRopeMode();
+ $('rope-mode').setAttribute('aria-pressed',String(isRopeMode()));
+ $('rope-mode').setAttribute('aria-label',isRopeMode()?'⊕':'↗');
+ $('how-to-play').hidden=isRopeMode();
  if(cfg.phosphor){clearPhosphor();phosphorTime=0;}
  hitShakes.length=0;
  mouseFocusInterrupted=false;
- flushSettings();renderDirty=true;renderStepReady=false;roundMode=$('mode').value;
+ flushSettings();renderDirty=true;renderStepReady=false;
  resetMapMechanics();
  roundWinHealthBonus=totalWins**1.5;
  const spectating=isSpectatorMode();
- if(spectating)releaseMouse();
+ if(spectating||isRopeMode())releaseMouse();
  gamePage.toggleAttribute('data-spectate',spectating);
  if(run)stopStartupPreparation();
  seed=3947+(rounds++*813);p=createActor(0,W*.25,H*.5);cameraAngle=filteredCameraTarget=p.aim+Math.PI/2;
@@ -1683,19 +1708,29 @@ function reset(run=false){
  skillReadyAt.clear();
  hitProjectiles.length=0;
  clearFireInput();keys.clear();spawnEnemy();constrainActor(p);
+ if(isRopeMode()){
+  ropeDuel??=createRopeDuel(STEP,emitRopeFragments,addWoundDust);
+  ropeDuel.reset();ropeDuel.copyActors(p,enemy);
+ }
  if(aimSource==='pad')Object.assign(mouse,headingAimPoint());
  state=run?'running':'ready';
  updatePauseButton();updateViewButton();updateHud(true);
  if(run){$('overlay').hidden=true;$('settings').open=false;announce('游戏开始');deferAudioUnlock();}
+ else if(isRopeMode())showOverlay('↗','','开始');
  else showOverlay('','','开始');
 }
-function isPracticeMode(){return $('mode').value==='practice'||$('mode').value==='practice-dodge';}
+function isPracticeMode(){return roundMode==='practice'||roundMode==='practice-dodge';}
 function isSpectatorMode(){return roundMode==='spectate';}
+function isRopeMode(){return roundMode==='rope';}
 function spawnEnemy(){
  const x=W*.75,y=H*.5;
  enemy=createActor(1,x,y);enemy.aim=Math.atan2(p.y-y,p.x-x);constrainActor(enemy);
 }
-function showOverlay(title,copy,button,values={}){overlayContent={title,copy,button,values};refreshOverlayText();$('keys').hidden=isSpectatorMode()||['won','lost','draw'].includes(state);$('overlay').hidden=false;}
+function showOverlay(title,copy,button,values={}){
+ overlayContent={title,copy,button,values};refreshOverlayText();
+ $('keys').hidden=isRopeMode()||isSpectatorMode()||['won','lost','draw'].includes(state);
+ $('overlay').hidden=false;
+}
 function queueFireEvent(source,down,time,tap=down){
  const event={source,down,time,tap};
  let index=fireEvents.length;
@@ -1719,6 +1754,7 @@ function sampleFireInput(input,time){
 }
 function clearFireInput(){
  implosionRequested=bulletMirrorRequested=dodgeRequested=bulletPauseRequested=false;
+ ropeStiffenRequested=false;
  mouseLook.x=mouseLook.y=mouseTakeover.x=mouseTakeover.y=0;mouse.down=false;
  fireEvents.length=0;fireHeld.mouse=fireHeld.touch=fireHeld.pad=padFireDown=false;
  clearTouchMove();touch.aim=null;touch.target=null;
@@ -1729,10 +1765,18 @@ function pause(focusLost=false){
  const spectating=isSpectatorMode();
  mouseFocusInterrupted=focusLost&&aimSource==='mouse'&&!spectating;
  state='paused';hitShakes.length=0;releaseMouse();clearFireInput();keys.clear();updatePauseButton();
- showOverlay('暂停中',spectating?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
+ showOverlay(isRopeMode()?'↗':'暂停中',spectating||isRopeMode()?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
 }
 function resume(){if(state!=='paused')return;state='running';mouseFocusInterrupted=false;renderStepReady=false;accumulator=0;last=0;$('overlay').hidden=true;updatePauseButton();$('settings').open=false;deferAudioUnlock();}
 function togglePause(){if(state==='running')pause();else if(state==='paused')resume();}
+function beginEnding(){
+ state='ending';releaseMouse();clearFireInput();keys.clear();updatePauseButton();$('overlay').hidden=true;
+}
+function finishRopeDuel(){
+ flushSettings();
+ ending={age:0,duration:ropeDuel.endingPause,result:'finished',values:{},title:'↗',copy:'',announcement:'本局结束',actors:[p,enemy]};
+ beginEnding();
+}
 function finish(won){
  if(state!=='running')return;
  flushSettings();
@@ -1746,7 +1790,7 @@ function finish(won){
   copy:won===null?'双方同时倒下。本局用时 {secs} 秒。':spectating?'本局用时 {secs} 秒，胜方剩余生命值为 {hp} / {maxHp}，双方共发射 {shots} 发。':won?'本局用时 {secs} 秒，你的剩余生命值为 {hp} / {maxHp}，共发射 {shots} 发。':'本局用时 {secs} 秒，对手的剩余生命值为 {hp} / {maxHp}。',
   announcement:spectating?title:won===null?'本局平局':won?'本局获胜':'本局落败',
   actors:[p,enemy||defeatedEnemy].map(a=>a?{...a,bot:null,salvo:a.salvo?{...a.salvo}:null}:null)};
- state='ending';releaseMouse();clearFireInput();keys.clear();updatePauseButton();$('overlay').hidden=true;
+ beginEnding();
  if(won===true&&!spectating){
   totalWins=Math.min(Number.MAX_SAFE_INTEGER,Math.max(totalWins,readWins())+1);
   try{localStorage.setItem(WINS_KEY,String(totalWins));}catch{}
@@ -1760,17 +1804,19 @@ function updateBulletFades(dt){
 function updateEnding(dt){
  if(state!=='ending'||!ending)return;
  hitProjectiles.length=0;
- advanceMapMechanics(dt);
  ending.age=Math.min(ending.duration,ending.age+dt);
- for(const actor of ending.actors){if(actor){updateActorHitMarks(actor,dt);moveActor(actor,0,0,.16,dt);}}
- if(ending.actors[0]&&ending.actors[1])separateActors(ending.actors[0],ending.actors[1]);
- resolveActorRotorContacts(ending.actors);
+ if(!isRopeMode()){
+  advanceMapMechanics(dt);
+  for(const actor of ending.actors){if(actor){updateActorHitMarks(actor,dt);moveActor(actor,0,0,.16,dt);}}
+  if(ending.actors[0]&&ending.actors[1])separateActors(ending.actors[0],ending.actors[1]);
+  resolveActorRotorContacts(ending.actors);
+ }
  updateDamageNumbers(dt);
  updateEffects(dt);
  updateBulletFades(dt);
  if(ending.age>=ending.duration-1e-9){
   ending.age=ending.duration;state=ending.result;
-  const values=isSpectatorMode()?ending.values:{...ending.values,wins:totalWins};
+  const values=isSpectatorMode()||isRopeMode()?ending.values:{...ending.values,wins:totalWins};
   showOverlay(ending.title,ending.copy,'再来一局',values);announce(ending.announcement);
  }
 }
@@ -1794,8 +1840,10 @@ function pollPad(){
  }
  rightPrev=right;
  if(state==='running'&&!isSpectatorMode()){
-  if(cfg.dodgeEnabled&&pressed[4]&&!padPrev[4])dodgeRequested='pad';
-  if(cfg.implosionEnabled&&pressed[6]&&!padPrev[6])implosionRequested=true;
+  if(!isRopeMode()){
+   if(cfg.dodgeEnabled&&pressed[4]&&!padPrev[4])dodgeRequested='pad';
+   if(cfg.implosionEnabled&&pressed[6]&&!padPrev[6])implosionRequested=true;
+  }
   if(fire!==padFireDown){
    const tap=fire&&!padPrev[5]&&!padPrev[7];
    if(!last&&!tap)fireHeld.pad=fire;
@@ -1843,8 +1891,8 @@ function getInput(pad,dt=STEP){
 }
 
 // Heading view changes only presentation and input coordinates, never world physics.
-function headingView(){return cfg.view==='heading'||cfg.view==='perspective';}
-function perspectiveView(){return cfg.view==='perspective';}
+function headingView(){return !isRopeMode()&&(cfg.view==='heading'||cfg.view==='perspective');}
+function perspectiveView(){return !isRopeMode()&&cfg.view==='perspective';}
 function followViewZoom(){return 100/cfg.followFov;}
 function currentPerspectiveProjection(){
  if(perspectiveProjection)return perspectiveProjection;
@@ -2936,12 +2984,13 @@ function capVisualEffects(){
 }
 // All sizes share the same signed triangular spin distribution.
 const IMPACT_SPIN_MAX=30;
+const ROPE_PARTICLE_SCALE=1.4;
 const IMPACT_PREFABS=IMPACT_SHAPES.map(vertices=>{
  let area=0;
  for(let j=0;j<vertices.length;j+=2){const k=(j+2)%vertices.length;area+=vertices[j]*vertices[k+1]-vertices[k]*vertices[j+1];}
  return{vertices,area:Math.abs(area)*.5};
 });
-function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage=0,bulletRadius=ACTOR.shotRadius,bulletTeam=0,contactOffset=0){
+function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage=0,bulletRadius=ACTOR.shotRadius,bulletTeam=0,contactOffset=0,contactParticlesOnly=false){
  if(!(damage>0)||!Number.isFinite(damage))return;
  const amount=clamp(damage,0,1.5),particles=[],mist=[],dust=[],basis=impactScatterBasis(contact,inheritedVx,inheritedVy);
  const charge=clamp(explosionDamage,0,1),normalBoost=15*charge,scatterLimit=85+20*charge;
@@ -2956,23 +3005,27 @@ function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage
    x:(visualRandom()-.5)*2,y:(visualRandom()-.5)*2,vertices:prefab.vertices,
    color,life:.4+visualRandom()*.4,spin:(visualRandom()-visualRandom())*IMPACT_SPIN_MAX});
  }
- for(let i=0;i<4+Math.ceil(amount*3);i++){
+ const mistCount=contactParticlesOnly?0:4+Math.ceil(amount*3);
+ for(let i=0;i<mistCount;i++){
   const angle=visualRandom()*TAU,speed=5+visualRandom()*16;
   mist.push({vx:inheritedVx+basis.x+Math.cos(angle)*speed,vy:inheritedVy+basis.y+Math.sin(angle)*speed,damping:8,
    radius:(2.5+visualRandom()*3)*(.8+Math.sqrt(amount)*.9),expansion:(10+visualRandom()*12)*(.8+Math.sqrt(amount)*.7),life:.3+visualRandom()*.2});
  }
- const dustCount=whole+(visualRandom()<fraction?1:0);
+ const dustCount=whole+(visualRandom()<fraction?1:0),dustScale=contactParticlesOnly?ROPE_PARTICLE_SCALE:1;
  for(let i=0;i<dustCount;i++){
   const angle=normalAngle+(visualRandom()-.5)*3,speed=20+visualRandom()*40,life=.4+visualRandom()*.4;
   dust.push({x:(visualRandom()-.5)*3,y:(visualRandom()-.5)*3,vx:inheritedVx+basis.x+Math.cos(angle)*speed,vy:inheritedVy+basis.y+Math.sin(angle)*speed,
-   radius:1.4+1.1*visualRandom()**2,life,colorIndex:Math.floor(visualRandom()*IMPACT_COLORS.length),
+   radius:(1.4+1.1*visualRandom()**2)*dustScale,life,colorIndex:Math.floor(visualRandom()*IMPACT_COLORS.length),
    flareAt:life*(.12+visualRandom()*.45),flareWidth:.02+visualRandom()*.06,
    flareSharpness:.8+visualRandom()*1.4,flareStrength:.25+visualRandom(),damping:.3+visualRandom()*5.7});
  }
- effects.push({kind:'impact',x:contact.x,y:contact.y,age:-contactOffset,life:1.02,damage:amount,bulletRadius,bulletTeam,
+ effects.push({kind:'impact',x:contact.x,y:contact.y,age:-contactOffset,life:1.02,damage:amount,bulletRadius,bulletTeam,contactParticlesOnly,
   flashX:(contact.bulletX??contact.x+contact.nx*bulletRadius)-contact.x,flashY:(contact.bulletY??contact.y+contact.ny*bulletRadius)-contact.y,
   flashVx:contact.vx??inheritedVx,flashVy:contact.vy??inheritedVy,particles,mist,dust});
  visualEffectsChanged=true;
+}
+function emitRopeFragments(contact,vx,vy,team,strength,offset){
+ impactEffect(contact,strength,vx,vy,0,0,team,offset,true);
 }
 function interceptEffect(x,y){effects.push({kind:'intercept',x,y,age:0,life:.18});capEffectCount();}
 // Chunky quadrilateral, pentagonal and hexagonal patches, clipped to the body.
@@ -3264,16 +3317,14 @@ function addActorHitMark(a,contact,damage){
 }
 function updateActorHitMarks(a,dt){
  if(!a?.hitMarks?.length)return;
- let emitted=false;
  for(const mark of a.hitMarks){
   mark.age+=dt;
   if(a.shattered||a.hp<=0)continue;
   while(mark.emitRemaining>0&&mark.nextEmit<mark.life&&mark.nextEmit<=mark.age){
-   emitWoundParticle(a,mark);mark.emitRemaining--;mark.nextEmit=nextWoundEmission(mark);emitted=true;
+   emitWoundParticle(a,mark);mark.emitRemaining--;mark.nextEmit=nextWoundEmission(mark);
   }
  }
  a.hitMarks=a.hitMarks.filter(mark=>mark.age<mark.life-1e-9);
- if(emitted)visualEffectsChanged=true;
 }
 function emitWoundParticle(a,mark){
  const shape=bodyShape(a),co=Math.cos(shape.angle),si=Math.sin(shape.angle);
@@ -3281,11 +3332,17 @@ function emitWoundParticle(a,mark){
  const nx=Math.cos(birthAngle),ny=Math.sin(birthAngle),edge=1/Math.hypot(nx/shape.rx,ny/shape.ry);
  const radius=edge-visualRandom()*mark.depth*(a.r/15)*.2,lx=nx*radius,ly=ny*radius;
  const normal=unit(nx*edge/(shape.rx*shape.rx),ny*edge/(shape.ry*shape.ry));
- const angle=Math.atan2(si*normal.x+co*normal.y,co*normal.x-si*normal.y)+(visualRandom()-.5)*2.2,speed=(35+visualRandom()*55)*Math.sqrt(Math.max(0,1-mark.age/mark.life)),life=.4+visualRandom()*.4;
- woundParticles.push({x:a.x+co*lx-si*ly,y:a.y+si*lx+co*ly,age:Math.max(0,mark.age-(mark.nextEmit??mark.age)),
-  vx:(a.vx||0)+Math.cos(angle)*speed,vy:(a.vy||0)+Math.sin(angle)*speed,radius:1+visualRandom()*.7,life,colorIndex:Math.floor(visualRandom()*IMPACT_COLORS.length),damping:.3+visualRandom()*1.5,
+ const angle=Math.atan2(si*normal.x+co*normal.y,co*normal.x-si*normal.y);
+ addWoundDust({x:a.x+co*lx-si*ly,y:a.y+si*lx+co*ly,vx:a.vx||0,vy:a.vy||0,angle,
+  age:Math.max(0,mark.age-(mark.nextEmit??mark.age)),speedScale:Math.sqrt(Math.max(0,1-mark.age/mark.life))});
+}
+function addWoundDust({x,y,vx,vy,angle,age,speedScale=1,opacity=1,size=1}){
+ const scatter=angle+(visualRandom()-.5)*2.2,speed=(35+visualRandom()*55)*speedScale,life=.4+visualRandom()*.4;
+ woundParticles.push({x,y,age,opacity,
+  vx:vx+Math.cos(scatter)*speed,vy:vy+Math.sin(scatter)*speed,radius:(1+visualRandom()*.7)*size,life,colorIndex:Math.floor(visualRandom()*IMPACT_COLORS.length),damping:.3+visualRandom()*1.5,
   flareAt:life*(.12+visualRandom()*.45),flareWidth:.02+visualRandom()*.04,flareSharpness:1,flareStrength:.15+visualRandom()*.2});
  if(woundParticles.length>MAX_WOUND_PARTICLES)woundParticles.splice(0,woundParticles.length-MAX_WOUND_PARTICLES);
+ visualEffectsChanged=true;
 }
 function actorHitMarkPose(a,mark,shape=bodyShape(a)){
  const angle=(a.aim||0)+mark.angle-shape.angle,co=Math.cos(angle),si=Math.sin(angle);
@@ -3357,7 +3414,7 @@ function updateDamageNumbers(dt){
 }
 function formatCombatValue(value,maxHealth=p.maxHp){
  const baseValue=value*COMBAT_DISPLAY_SCALE;
- if(!cfg.scaleCombatNumbersByWins)return Math.round(baseValue);
+ if(isRopeMode()||!cfg.scaleCombatNumbersByWins)return Math.round(baseValue);
  const baseMaxHealth=maxHealth*COMBAT_DISPLAY_SCALE;
  const displayedMaxHealth=Math.min(1000000,baseMaxHealth+roundWinHealthBonus);
  return Math.round(baseValue*(displayedMaxHealth/baseMaxHealth));
@@ -4740,7 +4797,7 @@ function stopStartupPreparation(){
 }
 function runStartupSlice(deadline){
  startupPreparation.handle=null;
- if(startupPreparation.cancelled||startupPreparation.done||state!=='ready'||document.hidden)return;
+ if(startupPreparation.cancelled||startupPreparation.done||state!=='ready'||isRopeMode()||document.hidden)return;
  const started=performance.now();let steps=0;
  while(!startupPreparation.done&&steps<8&&performance.now()-started<3){
   if(deadline&&!deadline.didTimeout&&deadline.timeRemaining()<3)break;
@@ -4751,11 +4808,11 @@ function runStartupSlice(deadline){
  scheduleStartupPreparation();
 }
 function scheduleStartupPreparation(){
- if(startupPreparation.cancelled||startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||document.hidden)return;
+ if(startupPreparation.cancelled||startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||isRopeMode()||document.hidden)return;
  if(typeof window.requestIdleCallback!=='function'&&typeof window.setTimeout!=='function')return;
  if(!startupPreparation.job)startupPreparation.job=createStartupAIJob();
  if(typeof window.requestIdleCallback==='function'){
-  startupPreparation.kind='idle';startupPreparation.handle=window.requestIdleCallback(runStartupSlice,{timeout:250});
+  startupPreparation.kind='idle';startupPreparation.handle=window.requestIdleCallback(runStartupSlice);
  }else{
   startupPreparation.kind='timer';startupPreparation.handle=window.setTimeout(()=>runStartupSlice(null),16);
  }
@@ -4777,12 +4834,796 @@ function beginSkillCooldown(skill){
  skillReadyAt.set(skill,elapsed+SKILL_INTERVAL);
  return true;
 }
+// The rope duel retains its original units and two 240 Hz substeps per world step.
+function createRopeDuel(worldStep,onPierce,onWoundDust){
+  const W = 960;
+  const H = 600;
+  const SUBSTEPS = 2;
+  const STEP = worldStep / SUBSTEPS;
+  const scale = VIEW_W / W;
+  const EDGE = 24 / scale;
+  const BODY_RADIUS = 13;
+  const BODY_OUTLINE_WIDTH = 1.2;
+  const MOVE_SPEED = 190;
+  const MOVE_RESPONSE = 1 - Math.exp(-13 * STEP);
+  const MAX_HEALTH = 10_000;
+  const ENDING_PAUSE_MS = 1000;
+
+  const LINKS = 10;
+  const LINK_REST = 18;
+  const ROPE_REST_LENGTH = LINKS * LINK_REST;
+  const LINK_MIN = LINK_REST * .68;
+  const REST_TENSION_STIFFNESS = 20000;
+  const STIFFENED_TENSION_STIFFNESS = 49000;
+  const REST_BEND_STIFFNESS = .08;
+  const STIFFENED_BEND_STIFFNESS = .3;
+  const ROPE_DRAG = Math.exp(-4.2 * STEP);
+  const FAN_HALF_ANGLE = Math.PI / 4;
+  const MAX_TURN_ACCELERATION = 3120;
+  const STIFFEN_TIME = .16;
+  const STIFFEN_RECOVERY = .84;
+  const CONTACT_RADIUS = 8;
+  const ROPE_CONTACT_RESPONSE = .17;
+  const ROPE_CONTACT_SPEED_LIMIT = 48;
+  const SHAFT_BODY_RADIUS = BODY_RADIUS + 1;
+  const TIP_LENGTH = 12;
+  const TIP_HALF_WIDTH = 3;
+  const MAX_TIP_DEPTH = 9;
+  const TIP_LODGING_DEPTH = 2;
+  const TIP_RELEASE_GAP = 3;
+  const MIN_HIT_ALIGNMENT = .42;
+  const TIP_GUIDE_ACCELERATION = 365;
+  const TISSUE_STIFFNESS = 1750;
+  const DAMAGE_PER_IMPULSE = 9;
+  const HIT_MARK_TIME = .65;
+  const WOUND_DUST_RATE = 20;
+  const WOUND_DUST_RELEASE = .35;
+  const WOUND_DUST_SCALE = 2;
+
+  const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
+  const mix = (a, b, t) => a + (b - a) * t;
+  const cross = (ax, ay, bx, by) => ax * by - ay * bx;
+  function angleBetween(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
+
+  function makeActor(x, y, angle, team) {
+    const nodes = Array.from({ length: LINKS + 1 }, (_, index) => {
+      const length = LINK_REST * index;
+      const px = x + Math.cos(angle) * length;
+      const py = y + Math.sin(angle) * length;
+      return { x: px, y: py, px, py, vx: 0, vy: 0, invMass: index === 0 ? 0 : index === LINKS ? .65 : 1.8 };
+    });
+    return { x, y, px: x, py: y, vx: 0, vy: 0, angle, team, hp: MAX_HEALTH, nodes, tip: nodes.at(-1),
+      stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
+      stiffenTime: 0, recovery: 0, tipContact: null, woundTrail: null };
+  }
+
+  let player;
+  let enemy;
+  let clock = 0;
+  let stepOffset = 0;
+  const hitMarks = [];
+
+  function reset() {
+    const spawnOffset = ROPE_REST_LENGTH + 20;
+    player = makeActor(W / 2 - spawnOffset, H / 2, 0, 0);
+    enemy = makeActor(W / 2 + spawnOffset, H / 2, Math.PI, 1);
+    clock = 0;
+    hitMarks.length = 0;
+    rememberPoses();
+  }
+
+  function rememberPoses() {
+    for (const actor of [player, enemy]) {
+      actor.frameX = actor.x;
+      actor.frameY = actor.y;
+      for (const node of actor.nodes) {
+        node.frameX = node.x;
+        node.frameY = node.y;
+      }
+    }
+  }
+
+  function aimAt(actor, x, y) {
+    const dx = x - actor.x;
+    const dy = y - actor.y;
+    if (dx * dx + dy * dy > 1) actor.angle = Math.atan2(dy, dx);
+  }
+
+  function moveActor(actor, dx, dy) {
+    const length = Math.max(1, Math.hypot(dx, dy));
+    actor.px = actor.x;
+    actor.py = actor.y;
+    actor.vx += (MOVE_SPEED * dx / length - actor.vx) * MOVE_RESPONSE;
+    actor.vy += (MOVE_SPEED * dy / length - actor.vy) * MOVE_RESPONSE;
+    actor.x += actor.vx * STEP;
+    actor.y += actor.vy * STEP;
+  }
+
+  function boundActor(actor) {
+    const inset = EDGE + BODY_RADIUS;
+    actor.x = clamp(actor.x, inset, W - inset);
+    actor.y = clamp(actor.y, inset, H - inset);
+    actor.vx = (actor.x - actor.px) / STEP;
+    actor.vy = (actor.y - actor.py) / STEP;
+  }
+
+  function separateActors(a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 2 * BODY_RADIUS) {
+      const push = BODY_RADIUS - distance / 2;
+      const nx = distance > 0 ? dx / distance : 1;
+      const ny = distance > 0 ? dy / distance : 0;
+      a.x -= push * nx;
+      a.y -= push * ny;
+      b.x += push * nx;
+      b.y += push * ny;
+    }
+    boundActor(a);
+    boundActor(b);
+  }
+
+  function canStiffen(actor) {
+    return actor.recovery <= 0 && !actor.tipContact?.inside;
+  }
+
+  function requestStiffen(actor) {
+    if (!canStiffen(actor)) return;
+    actor.stiffenTime = STIFFEN_TIME;
+    actor.recovery = STIFFEN_RECOVERY;
+  }
+
+  function controlEnemy() {
+    const dx = player.x - enemy.x;
+    const dy = player.y - enemy.y;
+    const distance = Math.max(1, Math.hypot(dx, dy));
+    const nx = dx / distance;
+    const ny = dy / distance;
+    const strafe = .63 * Math.sin(clock * 2.45) + .18 * Math.sin(clock * 5.2);
+    const side = Math.sin(clock * 2.45 + .8);
+    const desiredDistance = ROPE_REST_LENGTH + (enemy.stiffenTime > 0 ? -22 : 25);
+    const advance = clamp((distance - desiredDistance) / 47, -.75, 1);
+    moveActor(enemy, nx * advance - ny * strafe, ny * advance + nx * strafe);
+
+    const tip = enemy.tip;
+    const lead = .075;
+    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? 23 : 8);
+    aimAt(enemy, player.x + player.vx * lead - ny * lateralAim, player.y + player.vy * lead + nx * lateralAim);
+    const tipX = player.x + player.vx * lead - tip.x;
+    const tipY = player.y + player.vy * lead - tip.y;
+    const along = tipX * nx + tipY * ny;
+    const across = cross(nx, ny, tipX, tipY);
+    const approaching = (tip.vx - player.vx) * nx + (tip.vy - player.vy) * ny;
+    if (distance < ROPE_REST_LENGTH + 40 && Math.abs(side) < .68 && along > 7 && along < 67
+        && Math.abs(across) < 27 && approaching > -72) requestStiffen(enemy);
+  }
+
+  function predictRope(actor) {
+    const { nodes, angle } = actor;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    actor.stiffenTime = Math.max(0, actor.stiffenTime - STEP);
+    actor.recovery = Math.max(0, actor.recovery - STEP);
+    Object.assign(nodes[0], { x: actor.x, y: actor.y, px: actor.px, py: actor.py, vx: actor.vx, vy: actor.vy });
+    actor.stretch.fill(0);
+
+    for (let i = 1; i < nodes.length; i++) {
+      const point = nodes[i];
+      point.px = point.x;
+      point.py = point.y;
+      const dx = point.x - actor.x;
+      const dy = point.y - actor.y;
+      const radius = Math.max(1, Math.hypot(dx, dy));
+      const bearing = angleBetween(angle, Math.atan2(dy, dx));
+      const offset = bearing / FAN_HALF_ANGLE;
+      // The restoring force grows with angular error and stays smooth through the fan edges.
+      const turn = MAX_TURN_ACCELERATION * Math.tanh(offset * 14.4 * radius / MAX_TURN_ACCELERATION);
+      const forward = point === actor.tip ? TIP_GUIDE_ACCELERATION : 110;
+      point.vx = actor.vx + (point.vx - actor.vx) * ROPE_DRAG + (ux * forward + dy / radius * turn) * STEP;
+      point.vy = actor.vy + (point.vy - actor.vy) * ROPE_DRAG + (uy * forward - dx / radius * turn) * STEP;
+      point.x += point.vx * STEP;
+      point.y += point.vy * STEP;
+    }
+  }
+
+  function solveRope(actor, target) {
+    const { nodes, stretch, shaftContacts } = actor;
+    const rigidity = Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
+    const tensionStiffness = mix(REST_TENSION_STIFFNESS, STIFFENED_TENSION_STIFFNESS, rigidity);
+    const compliance = 1 / (tensionStiffness * STEP * STEP);
+    const minLength = mix(LINK_MIN, LINK_REST, rigidity);
+    const compressionResponse = mix(1 / 3, 1, rigidity);
+    const midpointStiffness = STIFFENED_BEND_STIFFNESS * rigidity;
+    const bendingStiffness = REST_BEND_STIFFNESS * (1 - rigidity);
+    shaftContacts.fill(null);
+    for (let pass = 0; pass < 9; pass++) {
+      for (let j = 0; j < LINKS; j++) {
+        const i = pass % 2 === 0 ? j : LINKS - 1 - j;
+        const a = nodes[i];
+        const b = nodes[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.hypot(dx, dy);
+        if (length < 1e-6) continue;
+        const inverseMass = a.invMass + b.invMass;
+        // Per-step accumulated tension gives the rope elastic stretch without resisting slack.
+        const old = stretch[i];
+        const tension = Math.min(0, old - (length - LINK_REST + compliance * old) / (inverseMass + compliance));
+        stretch[i] = tension;
+        const compression = Math.max(0, minLength - length) * compressionResponse / inverseMass;
+        const correction = (tension - old + compression) / length;
+        a.x -= dx * correction * a.invMass;
+        a.y -= dy * correction * a.invMass;
+        b.x += dx * correction * b.invMass;
+        b.y += dy * correction * b.invMass;
+      }
+      straightenShaft(nodes, midpointStiffness, bendingStiffness);
+      constrainShaft(actor, target);
+      for (let i = 1; i < nodes.length; i++) {
+        const point = nodes[i];
+        point.x = clamp(point.x, EDGE, W - EDGE);
+        point.y = clamp(point.y, EDGE, H - EDGE);
+      }
+    }
+    for (let i = 1; i < nodes.length; i++) {
+      const point = nodes[i];
+      point.vx = (point.x - point.px) / STEP;
+      point.vy = (point.y - point.py) / STEP;
+    }
+  }
+
+  function straightenShaft(nodes, midpointStiffness, bendingStiffness) {
+    for (let i = 1; i < LINKS; i++) {
+      const a = nodes[i - 1];
+      const b = nodes[i];
+      const c = nodes[i + 1];
+      // The resting shaft resists sideways bends while allowing adjacent lengths to differ.
+      const inverseMass = b.invMass + (a.invMass + c.invMass) * .25;
+      const chordX = c.x - a.x;
+      const chordY = c.y - a.y;
+      const midpointX = (a.x + c.x) * .5 - b.x;
+      const midpointY = (a.y + c.y) * .5 - b.y;
+      const along = (midpointX * chordX + midpointY * chordY) / Math.max(1e-8, chordX * chordX + chordY * chordY);
+      const correction = (midpointStiffness + bendingStiffness) / inverseMass;
+      const axialRelief = along * bendingStiffness / inverseMass;
+      const dx = midpointX * correction - chordX * axialRelief;
+      const dy = midpointY * correction - chordY * axialRelief;
+      a.x -= dx * .5 * a.invMass;
+      a.y -= dy * .5 * a.invMass;
+      b.x += dx * b.invMass;
+      b.y += dy * b.invMass;
+      c.x -= dx * .5 * c.invMass;
+      c.y -= dy * .5 * c.invMass;
+    }
+  }
+
+  function segmentFraction(point, a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSquared = dx * dx + dy * dy;
+    return lengthSquared > 0 ? clamp(((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared, 0, 1) : 0;
+  }
+
+  function includeEndpoint(contact, point, a, b, end, reverse) {
+    const t = segmentFraction(point, a, b);
+    const offsetX = point.x - mix(a.x, b.x, t);
+    const offsetY = point.y - mix(a.y, b.y, t);
+    const squared = offsetX * offsetX + offsetY * offsetY;
+    if (squared >= contact.squared) return;
+    contact.squared = squared;
+    contact.u = reverse ? t : end;
+    contact.v = reverse ? end : t;
+  }
+
+  function findContact(a, b, c, d, abx, aby, cdx, cdy, contact) {
+    const det = cross(abx, aby, cdx, cdy);
+    if (Math.abs(det) > 1e-6) {
+      const dx = c.x - a.x;
+      const dy = c.y - a.y;
+      const u = cross(dx, dy, cdx, cdy) / det;
+      const v = cross(dx, dy, abx, aby) / det;
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        contact.squared = 0;
+        contact.u = u;
+        contact.v = v;
+        return;
+      }
+    }
+    contact.squared = CONTACT_RADIUS * CONTACT_RADIUS;
+    includeEndpoint(contact, a, c, d, 0, false);
+    includeEndpoint(contact, b, c, d, 1, false);
+    includeEndpoint(contact, c, a, b, 0, true);
+    includeEndpoint(contact, d, a, b, 1, true);
+  }
+
+  function applyRopeResistance(first, second) {
+    const contact = { squared: 0, u: 0, v: 0 };
+    for (let i = 0; i < LINKS; i++) {
+      const a = first[i];
+      const b = first[i + 1];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const abLength = Math.hypot(abx, aby);
+      if (abLength < 1e-6) continue;
+      const left = Math.min(a.x, b.x) - CONTACT_RADIUS;
+      const right = Math.max(a.x, b.x) + CONTACT_RADIUS;
+      const top = Math.min(a.y, b.y) - CONTACT_RADIUS;
+      const bottom = Math.max(a.y, b.y) + CONTACT_RADIUS;
+      for (let j = 0; j < LINKS; j++) {
+        const c = second[j];
+        const d = second[j + 1];
+        if (Math.max(c.x, d.x) < left || Math.min(c.x, d.x) > right
+            || Math.max(c.y, d.y) < top || Math.min(c.y, d.y) > bottom) continue;
+        const cdx = d.x - c.x;
+        const cdy = d.y - c.y;
+        const cdLength = Math.hypot(cdx, cdy);
+        if (cdLength < 1e-6) continue;
+        findContact(a, b, c, d, abx, aby, cdx, cdy, contact);
+        const strength = 1 - Math.sqrt(contact.squared) / CONTACT_RADIUS;
+        if (strength <= 0) continue;
+
+        const { u, v } = contact;
+        const weights = [1 - u, u, v - 1, -v];
+        const inverseMass = weights[0] ** 2 * a.invMass + weights[1] ** 2 * b.invMass
+                          + weights[2] ** 2 * c.invMass + weights[3] ** 2 * d.invMass;
+        if (inverseMass < 1e-6) continue;
+        const rvx = mix(a.vx, b.vx, u) - mix(c.vx, d.vx, v);
+        const rvy = mix(a.vy, b.vy, u) - mix(c.vy, d.vy, v);
+        const anx = -aby / abLength;
+        const any = abx / abLength;
+        const cnx = -cdy / cdLength;
+        const cny = cdx / cdLength;
+        const aNormalSpeed = rvx * anx + rvy * any;
+        const cNormalSpeed = rvx * cnx + rvy * cny;
+        const dampX = aNormalSpeed * anx + cNormalSpeed * cnx;
+        const dampY = aNormalSpeed * any + cNormalSpeed * cny;
+        // Velocity impulses leave the ropes free to cross and do not glue the contact points together.
+        const speed = Math.max(1, Math.hypot(dampX, dampY));
+        const response = strength * Math.min(ROPE_CONTACT_RESPONSE, ROPE_CONTACT_SPEED_LIMIT / speed) / inverseMass;
+        const points = [a, b, c, d];
+        for (let k = 0; k < points.length; k++) {
+          const point = points[k];
+          const scale = weights[k] * point.invMass * response;
+          point.vx -= dampX * scale;
+          point.vy -= dampY * scale;
+        }
+      }
+    }
+  }
+
+  function circleEntryTime(startX, startY, dx, dy, radius) {
+    const distance = startX * startX + startY * startY - radius * radius;
+    const speed = dx * dx + dy * dy;
+    const dot = startX * dx + startY * dy;
+    const discriminant = dot * dot - speed * distance;
+    if (distance < -1e-6 || speed < 1e-8 || dot >= 0 || discriminant < 0) return null;
+    const time = Math.max(0, (-dot - Math.sqrt(discriminant)) / speed);
+    return time <= 1 ? time : null;
+  }
+
+  function constrainShaft(actor, target) {
+    const { nodes, shaftContacts } = actor;
+    for (let i = 0; i < shaftContacts.length; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const t = segmentFraction(target, a, b);
+      const dx = mix(a.x, b.x, t) - target.x;
+      const dy = mix(a.y, b.y, t) - target.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance >= SHAFT_BODY_RADIUS) continue;
+
+      const prevX = mix(a.px, b.px, t) - target.px;
+      const prevY = mix(a.py, b.py, t) - target.py;
+      const entry = circleEntryTime(prevX, prevY, dx - prevX, dy - prevY, SHAFT_BODY_RADIUS);
+      const normalX = entry === null ? dx : mix(prevX, dx, entry);
+      const normalY = entry === null ? dy : mix(prevY, dy, entry);
+      const normalLength = Math.hypot(normalX, normalY);
+      const nx = normalLength > 1e-6 ? normalX / normalLength : Math.cos(actor.angle + Math.PI);
+      const ny = normalLength > 1e-6 ? normalY / normalLength : Math.sin(actor.angle + Math.PI);
+      if (i === LINKS - 1) {
+        // A point-first entry or an embedded point is handled by the tip contact solver.
+        const toward = (a.x - b.x) * nx + (a.y - b.y) * ny;
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        if (actor.tipContact?.embedded || toward >= MIN_HIT_ALIGNMENT * length) continue;
+      }
+      const aWeight = 1 - t;
+      const inverseMass = aWeight ** 2 * a.invMass + t ** 2 * b.invMass;
+      if (inverseMass < 1e-6) continue;
+      const push = (SHAFT_BODY_RADIUS - dx * nx - dy * ny) / inverseMass;
+      if (shaftContacts[i] === null) {
+        const rvx = mix(a.vx, b.vx, t) - target.vx;
+        const rvy = mix(a.vy, b.vy, t) - target.vy;
+        const closing = Math.max(0, -(rvx * nx + rvy * ny));
+        shaftContacts[i] = { t, nx, ny, inverseMass, closing };
+      }
+      a.x += nx * push * aWeight * a.invMass;
+      a.y += ny * push * aWeight * a.invMass;
+      b.x += nx * push * t * b.invMass;
+      b.y += ny * push * t * b.invMass;
+    }
+  }
+
+  function repelShaft(actor, target) {
+    const { nodes, shaftContacts } = actor;
+    for (let i = 0; i < shaftContacts.length; i++) {
+      const contact = shaftContacts[i];
+      if (!contact) continue;
+      const { t, nx, ny, inverseMass, closing } = contact;
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const rvx = mix(a.vx, b.vx, t) - target.vx;
+      const rvy = mix(a.vy, b.vy, t) - target.vy;
+      const normalSpeed = rvx * nx + rvy * ny;
+      const rebound = .55 * Math.max(0, closing - 30);
+      const normalPush = Math.max(0, rebound - normalSpeed);
+      const slideLoss = .34 * Math.min(1, closing / 100);
+      const impulseX = (nx * normalPush - (rvx - nx * normalSpeed) * slideLoss) / inverseMass;
+      const impulseY = (ny * normalPush - (rvy - ny * normalSpeed) * slideLoss) / inverseMass;
+      a.vx += impulseX * (1 - t) * a.invMass;
+      a.vy += impulseY * (1 - t) * a.invMass;
+      b.vx += impulseX * t * b.invMass;
+      b.vy += impulseY * t * b.invMass;
+    }
+  }
+
+  function tipAlignment(attacker, time, nx, ny) {
+    const { tip, nodes } = attacker;
+    const neck = nodes[LINKS - 1];
+    const headingX = mix(tip.px - neck.px, tip.x - neck.x, time);
+    const headingY = mix(tip.py - neck.py, tip.y - neck.y, time);
+    const headingLength = Math.hypot(headingX, headingY);
+    if (headingLength < 1e-6) return 0;
+    return clamp(-(headingX * nx + headingY * ny) / headingLength, 0, 1);
+  }
+
+  function resolveTipContact(attacker, target) {
+    const tip = attacker.tip;
+    const startX = tip.px - target.px;
+    const startY = tip.py - target.py;
+    const startRadius = Math.hypot(startX, startY);
+    let endX = tip.x - target.x;
+    let endY = tip.y - target.y;
+    let radius = Math.hypot(endX, endY);
+    const dx = endX - startX;
+    const dy = endY - startY;
+    if (startRadius >= BODY_RADIUS + TIP_RELEASE_GAP) attacker.tipContact = null;
+    const entry = circleEntryTime(startX, startY, dx, dy, BODY_RADIUS);
+    if (entry === null && startRadius >= BODY_RADIUS && radius >= BODY_RADIUS) return 0;
+
+    if (entry !== null) {
+      const nx = (startX + dx * entry) / BODY_RADIUS;
+      const ny = (startY + dy * entry) / BODY_RADIUS;
+      const rvx = tip.vx - target.vx;
+      const rvy = tip.vy - target.vy;
+      const closing = -(rvx * nx + rvy * ny);
+      const alignment = tipAlignment(attacker, entry, nx, ny);
+      if (closing > 0) {
+        const sideways = (1 - alignment) ** 2;
+        const rebound = .5 * Math.min(1, closing / 260);
+        const normalPush = sideways * closing * (1 + rebound);
+        const slideLoss = .36 * sideways * Math.min(1, closing / 85);
+        const changeX = nx * normalPush - (rvx + closing * nx) * slideLoss;
+        const changeY = ny * normalPush - (rvy + closing * ny) * slideLoss;
+        tip.vx += changeX;
+        tip.vy += changeY;
+        const remaining = (1 - entry) * STEP;
+        endX += changeX * remaining;
+        endY += changeY * remaining;
+        radius = Math.hypot(endX, endY);
+      }
+    }
+
+    // Let the tip enter the surface, then sweep against a smaller inner limit to prevent tunnelling.
+    const innerRadius = BODY_RADIUS - MAX_TIP_DEPTH;
+    const resolvedDx = endX - startX;
+    const resolvedDy = endY - startY;
+    const limit = circleEntryTime(startX, startY, resolvedDx, resolvedDy, innerRadius);
+    if (limit !== null) {
+      const nx = (startX + resolvedDx * limit) / innerRadius;
+      const ny = (startY + resolvedDy * limit) / innerRadius;
+      const inward = Math.min(0, resolvedDx * nx + resolvedDy * ny) * (1 - limit);
+      endX -= inward * nx;
+      endY -= inward * ny;
+      radius = Math.hypot(endX, endY);
+    }
+    const nx = radius > 1e-6 ? endX / radius : startRadius > 1e-6 ? startX / startRadius : 1;
+    const ny = radius > 1e-6 ? endY / radius : startRadius > 1e-6 ? startY / startRadius : 0;
+    let contact = attacker.tipContact;
+    const grip = contact?.grip ?? 0;
+    const startDepth = clamp(BODY_RADIUS - startRadius, 0, MAX_TIP_DEPTH);
+    if (startDepth > 0 && radius > startRadius) {
+      const depthRatio = startDepth / MAX_TIP_DEPTH;
+      if (contact?.embedded) {
+        // A lodged tip follows the body until the rope pulls hard enough to move it outward.
+        const pullSpeed = (radius - startRadius) / STEP;
+        const breakawaySpeed = depthRatio * (22 + 20 * grip);
+        const resistance = 1 + depthRatio * (4 + 5 * grip);
+        radius = startRadius + Math.max(0, pullSpeed - breakawaySpeed) / resistance * STEP;
+      } else {
+        const release = Math.exp(-(24 + 130 * grip) * depthRatio * STEP);
+        radius = mix(startRadius, radius, release);
+      }
+    }
+    radius = Math.max(innerRadius, radius);
+    tip.x = target.x + nx * radius;
+    tip.y = target.y + ny * radius;
+
+    const depth = BODY_RADIUS - radius;
+    if (depth <= 0) {
+      if (contact) {
+        contact.inside = false;
+        contact.embedded = false;
+        contact.grip = 0;
+      }
+      return 0;
+    }
+    contact ??= { inside: false, embedded: false, grip: 0, pendingDamage: 0, mark: null };
+    contact.inside = true;
+    attacker.tipContact = contact;
+    const alignment = tipAlignment(attacker, 1, nx, ny);
+    if (depth >= TIP_LODGING_DEPTH && alignment >= MIN_HIT_ALIGNMENT) contact.embedded = true;
+    const depthRatio = depth / MAX_TIP_DEPTH;
+    const rvx = tip.vx - target.vx;
+    const rvy = tip.vy - target.vy;
+    const normalSpeed = rvx * nx + rvy * ny;
+    const entryDrag = Math.exp(-(18 + 30 * depthRatio) * STEP);
+    const slideDrag = Math.exp(-(24 + 60 * grip) * depthRatio * STEP);
+    const dampingImpulse = Math.max(0, -normalSpeed) * (1 - entryDrag);
+    const springImpulse = depth * TISSUE_STIFFNESS * STEP;
+    let nextNormal = normalSpeed + dampingImpulse + springImpulse;
+    if (limit !== null || radius <= innerRadius + 1e-6) nextNormal = Math.max(0, nextNormal);
+    if (contact.embedded) {
+      nextNormal = normalSpeed > 0 ? Math.max(0, (radius - startRadius) / STEP) : Math.min(0, nextNormal);
+    }
+    const contactImpulse = nextNormal - normalSpeed;
+    if (!contact.embedded && nextNormal > 0) nextNormal *= Math.exp(-(30 + 160 * grip) * depthRatio * STEP);
+    tip.vx = target.vx + (rvx - normalSpeed * nx) * slideDrag + nextNormal * nx;
+    tip.vy = target.vy + (rvy - normalSpeed * ny) * slideDrag + nextNormal * ny;
+
+    if (normalSpeed > 0) return 0;
+    // Tissue resistance over this step measures the inward load beyond the resting guide force.
+    const effortImpulse = Math.max(0, contactImpulse - TIP_GUIDE_ACCELERATION * STEP);
+    if (effortImpulse === 0) return 0;
+    const penetrationAlignment = Math.max(0, alignment - MIN_HIT_ALIGNMENT) / (1 - MIN_HIT_ALIGNMENT);
+    const pressure = effortImpulse * penetrationAlignment / STEP;
+    contact.grip = Math.max(contact.grip, pressure / (pressure + 3500));
+    if (alignment < MIN_HIT_ALIGNMENT) return 0;
+    return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * depthRatio * alignment, -normalSpeed);
+  }
+
+  function accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse, closing) {
+    contact.pendingDamage += DAMAGE_PER_IMPULSE * effortImpulse;
+    const damage = Math.min(target.hp, Math.floor(contact.pendingDamage));
+    if (damage <= 0) return 0;
+    contact.pendingDamage -= damage;
+
+    if (!contact.mark) {
+      onPierce({
+        x: (target.x + nx * BODY_RADIUS) * scale, y: (target.y + ny * BODY_RADIUS) * scale,
+        nx, ny, vx: attacker.tip.vx * scale, vy: attacker.tip.vy * scale
+      }, target.vx * scale, target.vy * scale, target.team,
+      clamp(closing * scale / DEFAULTS.launchSpeed, .08, 1.5), stepOffset);
+    }
+    if (!contact.mark || clock - contact.mark.at >= HIT_MARK_TIME) {
+      contact.mark = { x: 0, y: 0, team: target.team, damage: 0, at: clock };
+      hitMarks.push(contact.mark);
+    }
+    contact.mark.x = target.x + nx * BODY_RADIUS;
+    contact.mark.y = target.y + ny * BODY_RADIUS;
+    contact.mark.at = clock;
+    contact.mark.damage += damage;
+    return damage;
+  }
+
+  function updateWoundTrail(attacker, target) {
+    const inside = attacker.tipContact?.inside;
+    let trail = attacker.woundTrail;
+    if (inside) {
+      const { tip, nodes } = attacker;
+      const neck = nodes[LINKS - 1];
+      const x = neck.x - target.x;
+      const y = neck.y - target.y;
+      const dx = tip.x - neck.x;
+      const dy = tip.y - neck.y;
+      const entry = circleEntryTime(x, y, dx, dy, BODY_RADIUS);
+      const angle = entry === null ? Math.atan2(tip.y - target.y, tip.x - target.x) : Math.atan2(y + dy * entry, x + dx * entry);
+      trail ??= { angle, remaining: WOUND_DUST_RELEASE, credit: 1 };
+      trail.angle = angle;
+      trail.remaining = WOUND_DUST_RELEASE;
+      attacker.woundTrail = trail;
+    }
+    if (!trail) return;
+
+    const intensity = trail.remaining / WOUND_DUST_RELEASE;
+    trail.credit += WOUND_DUST_RATE * intensity * STEP;
+    if (trail.credit >= 1) {
+      trail.credit -= 1;
+      onWoundDust({
+        x: (target.x + Math.cos(trail.angle) * BODY_RADIUS) * scale,
+        y: (target.y + Math.sin(trail.angle) * BODY_RADIUS) * scale,
+        vx: target.vx * scale, vy: target.vy * scale, angle: trail.angle, age: -stepOffset,
+        speedScale: intensity, opacity: intensity, size: WOUND_DUST_SCALE
+      });
+    }
+    if (!inside) {
+      trail.remaining -= STEP;
+      if (trail.remaining <= 0) attacker.woundTrail = null;
+    }
+  }
+
+  function step(input) {
+    rememberPoses();
+    for (let i = 0; i < SUBSTEPS; i++) {
+      clock += STEP;
+      stepOffset = (i + 1) * STEP;
+      for (let j = hitMarks.length - 1; j >= 0; j--) {
+        if (clock - hitMarks[j].at >= HIT_MARK_TIME) hitMarks.splice(j, 1);
+      }
+      moveActor(player, input.x, input.y);
+      controlEnemy();
+      separateActors(player, enemy);
+      if (input.aimPoint) aimAt(player, input.aimPoint.x / scale, input.aimPoint.y / scale);
+      if (i === 0 && input.press) requestStiffen(player);
+      predictRope(player);
+      predictRope(enemy);
+      solveRope(player, enemy);
+      solveRope(enemy, player);
+      applyRopeResistance(player.nodes, enemy.nodes);
+      repelShaft(player, enemy);
+      repelShaft(enemy, player);
+      const enemyDamage = resolveTipContact(player, enemy);
+      const playerDamage = resolveTipContact(enemy, player);
+      updateWoundTrail(player, enemy);
+      updateWoundTrail(enemy, player);
+      enemy.hp -= enemyDamage;
+      player.hp -= playerDamage;
+      if (player.hp === 0 || enemy.hp === 0) return true;
+    }
+    return false;
+  }
+
+  function copyActor(native, actor) {
+    Object.assign(actor, {
+      x: native.x * scale, y: native.y * scale, px: native.frameX * scale, py: native.frameY * scale,
+      vx: native.vx * scale, vy: native.vy * scale, aim: native.angle,
+      r: BODY_RADIUS * scale, previousRadius: BODY_RADIUS * scale,
+      hp: native.hp / COMBAT_DISPLAY_SCALE, maxHp: MAX_HEALTH / COMBAT_DISPLAY_SCALE
+    });
+  }
+
+  function copyActors(left, right) {
+    copyActor(player, left);
+    copyActor(enemy, right);
+  }
+
+  function drawRope(actor) {
+    const { nodes, tip, color } = actor;
+    const neck = nodes[LINKS - 1];
+    const dx = tip.x - neck.x;
+    const dy = tip.y - neck.y;
+    const angle = Math.atan2(dy, dx);
+    const baseX = tip.x - TIP_LENGTH * Math.cos(angle);
+    const baseY = tip.y - TIP_LENGTH * Math.sin(angle);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.moveTo(actor.x + BODY_RADIUS, actor.y);
+    ctx.arc(actor.x, actor.y, BODY_RADIUS, 0, Math.PI * 2);
+    ctx.clip('evenodd');
+
+    ctx.beginPath();
+    ctx.moveTo(nodes[0].x, nodes[0].y);
+    for (let i = 1; i < LINKS - 1; i++) {
+      const point = nodes[i];
+      const next = nodes[i + 1];
+      ctx.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
+    }
+    if (dx * dx + dy * dy > TIP_LENGTH ** 2) ctx.quadraticCurveTo(neck.x, neck.y, baseX, baseY);
+    else ctx.lineTo(baseX, baseY);
+    ctx.lineWidth = 2.1;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha *= .72;
+    ctx.stroke();
+    ctx.restore();
+    drawTip(actor, angle);
+  }
+
+  function drawTip(actor, angle) {
+    const { tip, color } = actor;
+    ctx.save();
+    ctx.translate(tip.x, tip.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = actor.stiffenTime > 0 ? '#f0f3e8' : color;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-TIP_LENGTH, TIP_HALF_WIDTH);
+    ctx.lineTo(-TIP_LENGTH, -TIP_HALF_WIDTH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawActor(actor) {
+    const { x, y, color } = actor;
+    circle(x, y, BODY_RADIUS);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = BODY_OUTLINE_WIDTH;
+    ctx.stroke();
+  }
+
+  function drawHitMark(mark) {
+    const age = (clock - mark.at) / HIT_MARK_TIME;
+    ctx.save();
+    ctx.globalAlpha *= 1 - age;
+    ctx.font = '600 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = mark.team === 0 ? C.player : C.enemy;
+    ctx.strokeStyle = C.bg;
+    ctx.lineWidth = 3;
+    const text = String(mark.damage);
+    const y = mark.y - 17 - 28 * age;
+    ctx.strokeText(text, mark.x, y);
+    fillCombatNumber(text, mark.x, y);
+    ctx.restore();
+  }
+
+  function visiblePose(actor, alpha) {
+    const nodes = actor.nodes.map(point => ({
+      x: mix(point.frameX, point.x, alpha), y: mix(point.frameY, point.y, alpha)
+    }));
+    return {
+      x: nodes[0].x, y: nodes[0].y, nodes, tip: nodes[LINKS],
+      color: actor.team === 0 ? C.player : C.enemy, stiffenTime: actor.stiffenTime
+    };
+  }
+
+  function draw(alpha) {
+    const human = visiblePose(player, alpha);
+    const opponent = visiblePose(enemy, alpha);
+    ctx.save();
+    ctx.scale(scale, scale);
+    if (cfg.phosphor) ctx.globalAlpha *= combatLight;
+    drawRope(opponent);
+    drawRope(human);
+    drawActor(opponent);
+    drawActor(human);
+    ctx.restore();
+  }
+
+  function drawNumbers(pointer) {
+    ctx.save();
+    ctx.scale(scale, scale);
+    if (cfg.showDamageNumbers) for (const mark of hitMarks) drawHitMark(mark);
+    if (pointer) {
+      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = canStiffen(player) ? '#c8dbd5' : '#81918e';
+      circle(pointer.x / scale, pointer.y / scale, 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  return {reset,step,copyActors,draw,drawNumbers,endingPause:ENDING_PAUSE_MS/1000};
+}
+
+function simulateRopeDuel(dt,control){
+ elapsed+=dt;
+ const done=ropeDuel.step({...control,press:control.press||ropeStiffenRequested});
+ ropeStiffenRequested=false;
+ ropeDuel.copyActors(p,enemy);
+ updateEffects(dt);
+ updateHud(done);
+ if(done)finishRopeDuel();
+}
+
 function simulate(dt,control){
+ if(isRopeMode()){simulateRopeDuel(dt,control);return;}
  hitProjectiles.length=0;
  advanceMapMechanics(dt);
  updateActorHitMarks(p,dt);updateActorHitMarks(enemy,dt);
  updateBulletFades(dt);
- elapsed+=dt;const practice=isPracticeMode(),fixed=$('mode').value==='practice',e=enemy,previousPlayerHp=p.hp,previousEnemyHp=e?.hp;
+ elapsed+=dt;const practice=isPracticeMode(),fixed=roundMode==='practice',e=enemy,previousPlayerHp=p.hp,previousEnemyHp=e?.hp;
  const spectating=isSpectatorMode();
  const botOptions=spectating?{level:BOT_LEVELS.hard}:practice?{level:PRACTICE_BOT_LEVEL,fire:false}:{};
  // Both controllers supply intentions before the shared movement/weapon update.
@@ -4898,6 +5739,10 @@ function simulate(dt,control){
 function setHudText(id,text){const node=$(id);if(node.textContent!==text)node.textContent=text;}
 function updateHud(force=false){
  const tenths=Math.floor(elapsed*10);if(!force&&tenths===hudAt)return;hudAt=tenths;
+ if(isRopeMode()){
+  setHudText('health',`${formatCombatValue(p.hp)} · ${formatCombatValue(enemy.hp)}`);
+  return;
+ }
  const spectating=isSpectatorMode();
  const healthText=spectating?'青色生命值为 {hp} / {maxHp}，棕色生命值为 {enemyHp} / {enemyMaxHp}。':'你的生命值为 {hp} / {maxHp}，对手的生命值为 {enemyHp} / {enemyMaxHp}。';
  setHudText('health',tr(healthText,{hp:formatCombatValue(p.hp),maxHp:formatCombatValue(p.maxHp),enemyHp:formatCombatValue(enemy?.hp||0),enemyMaxHp:formatCombatValue(enemy?.maxHp??cfg.maxHealth)}));
@@ -5268,7 +6113,7 @@ function drawActors(actors,view){
  }
 }
 
-const HEALTH_FONT_SIZE=11,HEALTH_FONT_MIN_SCREEN_SIZE=10;
+const HEALTH_FONT_SIZE=11,ROPE_HEALTH_FONT_SIZE=14,HEALTH_FONT_MIN_SCREEN_SIZE=10;
 let healthDrawScale=1;
 const overlayPoint={},overlayTopPoint={};
 function fillCombatNumber(text,x,y){
@@ -5282,17 +6127,20 @@ function fillCombatNumber(text,x,y){
 function drawHealth(a,team,zoom=1,view=null){
  if(!cfg.showHealthNumbers)return;
  const scale=healthDrawScale/zoom,flash=actorFlashAmount(a);
- const reservedRadius=a.r*Math.sqrt(1+Math.abs(cfg.actorAspect)/100)*Math.exp(.29);
+ const rope=isRopeMode();
+ const fontSize=rope?ROPE_HEALTH_FONT_SIZE:HEALTH_FONT_SIZE;
+ const reservedRadius=rope?a.r:a.r*Math.sqrt(1+Math.abs(cfg.actorAspect)/100)*Math.exp(.29);
  const text=String(formatCombatValue(a.hp));
- let y=-reservedRadius-7*scale;
+ const gap=rope?15:7;
+ let y=-reservedRadius-gap*scale;
  ctx.save();
  if(view){
   const center=perspectiveScreenPoint(a.x,a.y,view,overlayPoint);
   const top=perspectiveScreenPoint(a.x+view.si*reservedRadius,a.y-view.co*reservedRadius,view,overlayTopPoint);
   if(!center||!top){ctx.restore();return;}
-  ctx.translate(center.x,top.y);y=-7*scale;
+  ctx.translate(center.x,top.y);y=-gap*scale;
  }else{ctx.translate(a.x,a.y);ctx.rotate(cameraHeading());}
- ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.7;ctx.fillStyle=team===0?C.player:C.enemy;ctx.font=`500 ${HEALTH_FONT_SIZE*scale}px system-ui, sans-serif`;ctx.textAlign='center';ctx.textBaseline='bottom';
+ ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.7;ctx.fillStyle=team===0?C.player:C.enemy;ctx.font=`500 ${fontSize*scale}px system-ui, sans-serif`;ctx.textAlign='center';ctx.textBaseline='bottom';
  if(view){ctx.lineWidth=2;ctx.lineJoin='round';ctx.strokeStyle=C.bg;ctx.strokeText(text,0,y);}
  fillCombatNumber(text,0,y);
  if(flash>0){ctx.globalCompositeOperation='lighter';ctx.globalAlpha=.42*flash;ctx.fillText(text,0,y);}
@@ -5541,7 +6389,7 @@ function drawLightDust(dust,age,ageOffset=0){
   const elapsed=Math.max(0,(age??p.age??0)-ageOffset);
   if(elapsed>=p.life)continue;
   const damping=p.damping??3,travel=-Math.expm1(-damping*elapsed)/damping;
-  const fade=(1-clamp(elapsed/p.life,0,1))**.85,x=p.x+p.vx*travel-p.radius,y=p.y+p.vy*travel-p.radius,image=getLightDustSprite(p.colorIndex);
+  const fade=(p.opacity??1)*(1-clamp(elapsed/p.life,0,1))**.85,x=p.x+p.vx*travel-p.radius,y=p.y+p.vy*travel-p.radius,image=getLightDustSprite(p.colorIndex);
   ctx.globalAlpha=alpha*.3*fade;
   ctx.drawImage(image,x,y,p.radius*2,p.radius*2);
   const distance=Math.abs(elapsed-p.flareAt)/p.flareWidth;
@@ -5555,6 +6403,7 @@ function drawLightDust(dust,age,ageOffset=0){
 }
 function drawImpactEffect(e,age=e.age){
  const brightness=ctx.globalAlpha,team=e.bulletTeam===1?1:0;
+ const fragmentScale=e.contactParticlesOnly?ROPE_PARTICLE_SCALE:1;
  ctx.save();ctx.translate(e.x,e.y);
  drawMistPuffs(e.mist,age);
  // Fade opacity only: each fragment keeps its individual size and velocity.
@@ -5564,14 +6413,14 @@ function drawImpactEffect(e,age=e.age){
   const fade=brightness*(1-age/p.life)**.95;
   ctx.fillStyle=p.color;ctx.globalAlpha=fade;ctx.beginPath();
   for(let j=0;j<p.vertices.length;j+=2){
-   const px=x+co*p.vertices[j]-si*p.vertices[j+1],py=y+si*p.vertices[j]+co*p.vertices[j+1];
+   const px=x+(co*p.vertices[j]-si*p.vertices[j+1])*fragmentScale,py=y+(si*p.vertices[j]+co*p.vertices[j+1])*fragmentScale;
    if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
   }
   ctx.closePath();ctx.fill();
-  if(cfg.phosphor)drawFragmentHalo(x,y,2+Math.sqrt(p.area)*2.7,team,fade*.37);
+  if(cfg.phosphor)drawFragmentHalo(x,y,2+Math.sqrt(p.area)*2.7*fragmentScale,team,fade*.37);
  }
  ctx.globalAlpha=brightness;drawLightDust(e.dust,age);
- if(age<.035){
+ if(!e.contactParticlesOnly&&age<.035){
   const flash=brightness*(1-age/.035)**1.5,r=e.bulletRadius??ACTOR.shotRadius,palette=BULLET_COLORS[team];
   const x=(e.flashX||0)+(e.flashVx||0)*age,y=(e.flashY||0)+(e.flashVy||0)*age;
   const glow=bulletGlow(r,palette.solid),extent=glow.extent,composite=ctx.globalCompositeOperation;
@@ -5778,11 +6627,13 @@ function drawPerspectiveArenaEdges(drawing,view){
 }
 function render(alpha=1,dt=0){
  renderDirty=false;renderedState=state;
+ const rope=isRopeMode();
+ if(rope&&state!=='running')alpha=1;
  const spectating=isSpectatorMode();
  const visualPlayer=renderActorPose(ending?.actors[0]||p,0,alpha),visualEnemy=renderActorPose(ending?ending.actors[1]:enemy,1,alpha);
  const visualActors=[visualEnemy,visualPlayer];
  const aimPoint=pointerAimPoint();
- if(!ending&&aimPoint)aimAt(visualPlayer,aimPoint);
+ if(!rope&&!ending&&aimPoint)aimAt(visualPlayer,aimPoint);
  const perspective=perspectiveView();
  const projection=perspective?currentPerspectiveProjection():null;
  const shake=hitShakeOffset();
@@ -5847,15 +6698,20 @@ function render(alpha=1,dt=0){
   for(const edge of drawing.edges)ctx.stroke(edge);
   ctx.restore();
  }
- drawMapField();if(visualEnemy)drawField(visualEnemy,1);drawField(visualPlayer,0);if(!ending&&!spectating)drawRange(visualPlayer);
+ drawMapField();
+ if(!rope){if(visualEnemy)drawField(visualEnemy,1);drawField(visualPlayer,0);if(!ending&&!spectating)drawRange(visualPlayer);}
  drawWalls(perspective,alpha);
  drawMapMechanics();
- if(!ending&&cfg.showActivationTrace)drawActivationTraces(alpha);
- if(!ending&&cfg.showActivationPreview)drawActivationPreviews(alpha,spectating);
+ if(!rope&&!ending&&cfg.showActivationTrace)drawActivationTraces(alpha);
+ if(!rope&&!ending&&cfg.showActivationPreview)drawActivationPreviews(alpha,spectating);
  for(const b of bullets){if(ending)drawBullet({...b,fadeSolid:projectilePhase(b).solid},Math.max(0,1-ending.age/.3),1,view);else drawBullet(b,null,alpha,view);}
  for(const {bullet,t} of hitProjectiles)if(alpha<t)drawBullet(bullet,null,alpha,view);
  for(const fade of bulletFades)drawBullet(fade,1-Math.max(0,fade.age-(1-alpha)*STEP)/fade.life,alpha,view);
- if(!perspective)drawActors(visualActors,view);
+ if(rope){
+  if(cfg.phosphor)for(const actor of visualActors)leaveActorPhosphor(actor,{shape:{rx:actor.r,ry:actor.r,angle:0}});
+  ropeDuel.draw(alpha);
+  for(const actor of visualActors)drawHealth(actor,actor.team);
+ }else if(!perspective)drawActors(visualActors,view);
  ctx.save();ctx.globalAlpha=combatLight;
  drawLightDust(woundParticles,null,(1-alpha)*STEP);
  for(const e of effects){
@@ -5870,7 +6726,8 @@ function render(alpha=1,dt=0){
   if(e.kind==='breakup')drawBreakupEffect(e,age);
  }
  ctx.restore();
- if(state==='running'&&!spectating){
+ if(rope)ropeDuel.drawNumbers(state==='running'?aimPoint:null);
+ if(!rope&&state==='running'&&!spectating){
   const {aim,range,x,y}=visualPlayer;
   const aimX=x+Math.cos(aim)*range,aimY=y+Math.sin(aim)*range;
   const radius=ACTOR.shotRadius+AIM_STROKE/2;
@@ -6028,6 +6885,7 @@ function frame(now){
  else{
   accumulator=0;
   if(ending&&damageNumbers.length){updateDamageNumbers(dt);renderDirty=true;}
+  if(isRopeMode()&&state==='finished'&&effects.length){updateEffects(dt);renderDirty=true;}
  }
  const animating=state==='running'||state==='ending';
  const fadingPhosphor=cfg.phosphor&&ending&&state!=='paused'&&phosphorFadeRemaining>0;
@@ -6171,13 +7029,14 @@ window.addEventListener('keydown',e=>{
   return;
  }
  if(e.code==='Space'){
-  if(ending?.result===state){startOrResume();if(aimSource==='mouse')captureMouse();}
+  if(isRopeMode()&&state==='running')ropeStiffenRequested=true;
+  else if(ending?.result===state){startOrResume();if(aimSource==='mouse')captureMouse();}
   return;
  }
  if(e.code==='Enter'&&state!=='running'){startOrResume();if(aimSource==='mouse')captureMouse();return;}
  if(e.code==='KeyR'){reset(true);if(aimSource==='mouse')captureMouse();return;}
  if(isSpectatorMode())return;
- if(state==='running'&&!e.repeat){
+ if(state==='running'&&!isRopeMode()&&!e.repeat){
   if(e.code==='KeyQ'&&cfg.implosionEnabled)implosionRequested=true;
   if(e.code==='KeyE'&&cfg.bulletPauseEnabled)bulletPauseRequested=true;
   if((e.code==='ShiftLeft'||e.code==='ShiftRight')&&cfg.dodgeEnabled)dodgeRequested=true;
@@ -6226,15 +7085,23 @@ $('view').addEventListener('click',e=>{
  if(state==='running')$('view').blur();
  if(e.isTrusted&&aimSource==='mouse')captureMouse();
 });
-$('mode').addEventListener('change',()=>{
- const mode=$('mode').value,spectating=mode==='spectate';
+function applyMatchMode(control){
+ const mode=selectedMatchMode(),spectating=mode==='spectate';
  const run=state==='running'||spectating,settingsOpen=!spectating&&$('settings').open;
- if(run)$('mode').blur();
+ if(run)control.blur();
  if(BOT_LEVELS[mode])cfg.difficulty=mode;
  if(BOT_LEVELS[mode]&&BOT_LEVELS[roundMode]){roundMode=mode;saveSettings();return;}
  saveSettings();reset(run);$('settings').open=settingsOpen;render();
+ if(!run){scheduleStartupPreparation();queueAudioPreparation();}
+}
+$('mode').addEventListener('change',e=>applyMatchMode(e.currentTarget));
+$('rope-mode').addEventListener('click',e=>{
+ ropeModeSelected=!ropeModeSelected;
+ applyMatchMode(e.currentTarget);
+ if(e.detail)e.currentTarget.blur();
 });
 $('map').addEventListener('change',()=>{
+ if(isRopeMode()){$('map').value=mapId;return;}
  const run=state==='running',settingsOpen=$('settings').open;
  if(setMap($('map').value)){saveSettings();reset(run);$('settings').open=settingsOpen;render();}
  $('map').value=mapId;if(run)$('map').blur();
@@ -6360,8 +7227,10 @@ function restoreSettings(){
   const mode=saved.mode==='hard1'?'hard':saved.mode;
   if(difficulty!==saved.difficulty||mode!==saved.mode)rewrite=true;
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
-  if(typeof mode==='string'&&(Object.hasOwn(BOT_LEVELS,mode)||mode==='practice'||mode==='practice-dodge'||mode==='spectate')){
-   $('mode').value=mode;if(Object.hasOwn(BOT_LEVELS,mode))cfg.difficulty=mode;
+  ropeModeSelected=mode==='rope';
+  const shootingMode=ropeModeSelected?(saved.shootingMode??cfg.difficulty):mode;
+  if(typeof shootingMode==='string'&&(Object.hasOwn(BOT_LEVELS,shootingMode)||shootingMode==='practice'||shootingMode==='practice-dodge'||shootingMode==='spectate')){
+   $('mode').value=shootingMode;if(Object.hasOwn(BOT_LEVELS,shootingMode))cfg.difficulty=shootingMode;
   }
   if(typeof saved.map==='string'&&!setMap(saved.map)){
    setMap('open');rewrite=true;
@@ -6388,7 +7257,7 @@ function writeSettings(presets,slot,values){
  }
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
  const saved={version:1,gameplayDefaultsVersion:GAMEPLAY_DEFAULTS_VERSION,values:savedValues,presets,presetSlot:slot,autoPresets:true,
-  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:mapId,mode:$('mode').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
+  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
  try{
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(saved));
@@ -6424,6 +7293,7 @@ for(const name of SETTING_NAMES)$(name).addEventListener('input',()=>{
 });
 // Commit health once per slider gesture, preserving fractional health ratios.
 function commitMaxHealth(){
+ if(isRopeMode())return;
  const value=cfg.maxHealth;
  if(cfg.scaleCombatNumbersByWins&&p?.maxHp!==value)damageNumbers.length=0;
  for(const actor of [p,enemy])if(actor){
@@ -6543,7 +7413,9 @@ resizeObserver.observe(toolbar,{box:'border-box'});resizeObserver.observe(canvas
 if(navigator.maxTouchPoints>0&&matchMedia('(pointer:coarse)').matches){showTouchControls();moveSource=aimSource='touch';}
 const rangeBoundsTemplate=$('settings-range-bounds');
 for(const input of document.querySelectorAll('.settings-panel input[type=range]'))input.after(rangeBoundsTemplate.content.cloneNode(true));
-reset();resize();initializeLanguage();requestAnimationFrame(frame);queueAudioPreparation();scheduleStartupPreparation();
+reset();resize();initializeLanguage();requestAnimationFrame(frame);
+// Let the arena paint before starting optional audio and AI warmup work.
+requestAnimationFrame(()=>requestAnimationFrame(()=>{queueAudioPreparation();scheduleStartupPreparation();}));
 
 // === 16 · Opt-in local test hooks (?test only) ===
 // Opt-in deterministic inspection for local development; absent in normal play.
