@@ -62,6 +62,7 @@ main[data-touch] .play-area{
 .touch-stick[data-held]{display:grid}
 .touch-stick[data-held] .touch-knob{background:var(--accent)}
 .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(26,32,34,.72);backdrop-filter:blur(4px);padding:22px}
+.overlay[data-state="finished"]{backdrop-filter:blur(1.5px)}
 .overlay[hidden]{display:none}
 .dialog{display:grid;grid-template-rows:minmax(0,1fr) auto minmax(0,1fr);max-width:490px;width:100%;height:100%;text-align:center}
 .dialog-heading{align-self:end}
@@ -760,6 +761,7 @@ const IMPACT={decay:.16,maxSpeed:600};
 const DODGE_IMPULSE=500,DODGE_GUARD_HOLD=.2,DODGE_GUARD_TIME=.5,DODGE_MAX_REDUCTION=.8;
 const WEAPON={get count(){return cfg.burstCount;},get interval(){return 1/cfg.fireRate;},get reload(){return cfg.reloadTime;}};
 const keys=new Set(),mouse={x:850,y:375,down:false};
+const lastMousePosition={clientX:null,clientY:null};
 const touch={move:null,aim:null,target:null};
 const fireEvents=[],fireHeld={mouse:false,touch:false,pad:false};
 let padFireDown=false;
@@ -1712,7 +1714,12 @@ function reset(run=false){
   ropeDuel??=createRopeDuel(STEP,emitRopeFragments,addWoundDust);
   ropeDuel.reset();ropeDuel.copyActors(p,enemy);
  }
- if(aimSource==='pad')Object.assign(mouse,headingAimPoint());
+ if(!spectating&&!headingView()&&aimSource==='mouse'&&!pointerWasLocked&&lastMousePosition.clientX!==null){
+  Object.assign(mouse,pointerWorld(lastMousePosition));
+  moveWorldCursor(0,0);
+ }else if(isRopeMode()){
+  mouse.x=W/2;mouse.y=H/2;
+ }else if(aimSource==='pad')Object.assign(mouse,headingAimPoint());
  state=run?'running':'ready';
  updatePauseButton();updateViewButton();updateHud(true);
  if(run){$('overlay').hidden=true;$('settings').open=false;announce('游戏开始');deferAudioUnlock();}
@@ -1729,7 +1736,8 @@ function spawnEnemy(){
 function showOverlay(title,copy,button,values={}){
  overlayContent={title,copy,button,values};refreshOverlayText();
  $('keys').hidden=isRopeMode()||isSpectatorMode()||['won','lost','draw'].includes(state);
- $('overlay').hidden=false;
+ const overlay=$('overlay');
+ overlay.dataset.state=state;overlay.hidden=false;
 }
 function queueFireEvent(source,down,time,tap=down){
  const event={source,down,time,tap};
@@ -1805,7 +1813,8 @@ function updateEnding(dt){
  if(state!=='ending'||!ending)return;
  hitProjectiles.length=0;
  ending.age=Math.min(ending.duration,ending.age+dt);
- if(!isRopeMode()){
+ if(isRopeMode())ropeDuel.stepEndingEffects();
+ else{
   advanceMapMechanics(dt);
   for(const actor of ending.actors){if(actor){updateActorHitMarks(actor,dt);moveActor(actor,0,0,.16,dt);}}
   if(ending.actors[0]&&ending.actors[1])separateActors(ending.actors[0],ending.actors[1]);
@@ -4876,7 +4885,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const TISSUE_STIFFNESS = 1750;
   const DAMAGE_PER_IMPULSE = 9;
   const HIT_MARK_TIME = .65;
-  const WOUND_DUST_RATE = 20;
+  const WOUND_DUST_RATE_PER_DAMAGE = .01;
+  const WOUND_DUST_MAX_RATE = 40;
   const WOUND_DUST_RELEASE = .35;
   const WOUND_DUST_SCALE = 2;
 
@@ -5367,7 +5377,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       }
       return 0;
     }
-    contact ??= { inside: false, embedded: false, grip: 0, pendingDamage: 0, mark: null };
+    contact ??= { inside: false, embedded: false, grip: 0, pendingDamage: 0, totalDamage: 0, mark: null };
     contact.inside = true;
     attacker.tipContact = contact;
     if (depth >= TIP_LODGING_DEPTH) contact.embedded = true;
@@ -5403,6 +5413,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const damage = Math.min(target.hp, Math.floor(contact.pendingDamage));
     if (damage <= 0) return 0;
     contact.pendingDamage -= damage;
+    contact.totalDamage += damage;
 
     if (!contact.mark) {
       onPierce({
@@ -5423,9 +5434,10 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function updateWoundTrail(attacker, target) {
-    const inside = attacker.tipContact?.inside;
+    const contact = attacker.tipContact;
+    const emitting = contact?.inside && contact.totalDamage > 0;
     let trail = attacker.woundTrail;
-    if (inside) {
+    if (emitting) {
       const { tip, nodes } = attacker;
       const neck = nodes[LINKS - 1];
       const x = neck.x - target.x;
@@ -5434,7 +5446,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const dy = tip.y - neck.y;
       const entry = circleEntryTime(x, y, dx, dy, BODY_RADIUS);
       const angle = entry === null ? Math.atan2(tip.y - target.y, tip.x - target.x) : Math.atan2(y + dy * entry, x + dx * entry);
-      trail ??= { angle, remaining: WOUND_DUST_RELEASE, credit: 1 };
+      if (trail?.contact !== contact) trail = { contact, credit: 0 };
+      trail.rate = Math.min(WOUND_DUST_MAX_RATE, contact.totalDamage * WOUND_DUST_RATE_PER_DAMAGE);
       trail.angle = angle;
       trail.remaining = WOUND_DUST_RELEASE;
       attacker.woundTrail = trail;
@@ -5442,7 +5455,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     if (!trail) return;
 
     const intensity = trail.remaining / WOUND_DUST_RELEASE;
-    trail.credit += WOUND_DUST_RATE * intensity * STEP;
+    trail.credit += trail.rate * intensity * STEP;
     if (trail.credit >= 1) {
       trail.credit -= 1;
       onWoundDust({
@@ -5452,7 +5465,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
         speedScale: intensity, opacity: intensity, size: WOUND_DUST_SCALE
       });
     }
-    if (!inside) {
+    if (!emitting) {
       trail.remaining -= STEP;
       if (trail.remaining <= 0) attacker.woundTrail = null;
     }
@@ -5487,6 +5500,14 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       if (player.hp === 0 || enemy.hp === 0) return true;
     }
     return false;
+  }
+
+  function stepEndingEffects() {
+    for (let i = 0; i < SUBSTEPS; i++) {
+      stepOffset = (i + 1) * STEP;
+      updateWoundTrail(player, enemy);
+      updateWoundTrail(enemy, player);
+    }
   }
 
   function copyActor(native, actor) {
@@ -5610,7 +5631,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     ctx.restore();
   }
 
-  return {reset,step,copyActors,draw,drawNumbers,endingPause:ENDING_PAUSE_MS/1000};
+  return {reset,step,stepEndingEffects,copyActors,draw,drawNumbers,endingPause:ENDING_PAUSE_MS/1000};
 }
 
 function simulateRopeDuel(dt,control){
@@ -6891,7 +6912,7 @@ function frame(now){
  else{
   accumulator=0;
   if(ending&&damageNumbers.length){updateDamageNumbers(dt);renderDirty=true;}
-  if(isRopeMode()&&state==='finished'&&effects.length){updateEffects(dt);renderDirty=true;}
+  if(isRopeMode()&&state==='finished'&&(effects.length||woundParticles.length)){updateEffects(dt);renderDirty=true;}
  }
  const animating=state==='running'||state==='ending';
  const fadingPhosphor=cfg.phosphor&&ending&&state!=='paused'&&phosphorFadeRemaining>0;
@@ -6910,6 +6931,12 @@ function frame(now){
  }
  requestAnimationFrame(frame);
 }
+function rememberMousePosition(e){
+ if(e.pointerType==='touch'||document.pointerLockElement)return;
+ lastMousePosition.clientX=e.clientX;
+ lastMousePosition.clientY=e.clientY;
+}
+for(const type of ['pointermove','pointerdown'])window.addEventListener(type,rememberMousePosition,{capture:true,passive:true});
 function pointerWorld(e){const b=canvas.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width*VIEW_W-(VIEW_W-W)/2,y:(e.clientY-b.top)/b.height*VIEW_H-(VIEW_H-H)/2};}
 function moveWorldCursor(dx,dy,cursor=mouse){
  const left=(W-VIEW_W)/2,top=(H-VIEW_H)/2;
