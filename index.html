@@ -1117,8 +1117,9 @@ function createImpactSamples(rate){
  return{noise,impulse,shot};
 }
 // One shared, stereo reverb. Its output remains upstream of the master mute.
-let impactAudio=null,ropePierceAudio=null;
+let impactAudio=null,ropePierceAudio=null,pendingRopePierce=null;
 const MAX_SOUND_VOICES=8,MAX_SECONDARY_SOUND_VOICES=6;
+const ROPE_PIERCE_MAX_WAIT_MS=120;
 function prepareImpactAudio(){
  if(impactAudio&&impactAudio.context===audioCtx)return impactAudio;
  if(impactAudio)for(const node of impactAudio.nodes)try{node.disconnect();}catch{}
@@ -1219,14 +1220,22 @@ function prepareAudioDevice(){
   }catch(error){for(const node of [master,limiter])try{node.disconnect();}catch{}throw error;}
  }
  audioMaster.gain.value=cfg.sound?1:0;
- if(isRopeMode())prepareRopePierceAudio();
- else prepareImpactAudio();
+ if(isRopeMode()){
+  prepareRopePierceAudio();
+  flushPendingRopePierceSound();
+ }else prepareImpactAudio();
 }
 function resumeExistingAudio(allowMuted=false){
  if((!cfg.sound&&!allowMuted)||!audioCtx)return;
  // A rejected or still-pending resume must not prevent the next real gesture
  // from retrying, including touch release on browsers that require it.
- try{if(audioCtx.state==='suspended'||audioCtx.state==='interrupted')audioCtx.resume().catch(()=>{});}catch{}
+ try{
+  if(audioCtx.state==='suspended'||audioCtx.state==='interrupted'){
+   const resumed=audioCtx.resume();
+   if(isRopeMode())resumed.then(flushPendingRopePierceSound,()=>{});
+   else resumed.catch(()=>{});
+  }else if(isRopeMode())flushPendingRopePierceSound();
+ }catch{}
 }
 function queueAudioPreparation(afterPaint=false){
  if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
@@ -1264,7 +1273,12 @@ function deferAudioUnlock(){
 }
 function unlockAudio(allowMuted=false){
  if((!cfg.sound&&!allowMuted)||document.hidden)return;
- try{if(ensureAudioContext())resumeExistingAudio(allowMuted);}catch{}
+ try{
+  if(ensureAudioContext()){
+   resumeExistingAudio(allowMuted);
+   if(cfg.sound&&isRopeMode()&&ropePierceAudio?.context!==audioCtx)prepareAudioDevice();
+  }
+ }catch{}
  if(cfg.sound){audioPreparation.requested=true;queueAudioPreparation(true);}
 }
 function mapSoundPan(x){return clamp((x/W-.5)*1.4,-.8,.8);}
@@ -1282,9 +1296,21 @@ function impactSoundPan(kind,point){
  const screenOffset=(co*(point.x-p.x)+si*(point.y-p.y))*zoom;
  return clamp(screenOffset*1.4/VIEW_W,-.8,.8);
 }
+function flushPendingRopePierceSound(){
+ if(!pendingRopePierce||audioCtx?.state!=='running'||ropePierceAudio?.context!==audioCtx)return;
+ const pending=pendingRopePierce;pendingRopePierce=null;
+ if(isRopeMode()&&(state==='running'||state==='ending')&&performance.now()-pending.at<=ROPE_PIERCE_MAX_WAIT_MS){
+  playRopePierceSound(pending.closingSpeed);
+ }
+}
 function playRopePierceSound(closingSpeed){
+ if(!cfg.sound||document.hidden)return;
  const sample=ropePierceAudio;
- if(!cfg.sound||document.hidden||audioCtx?.state!=='running'||sample?.context!==audioCtx||sample.voices>=2)return;
+ if(audioCtx?.state!=='running'||sample?.context!==audioCtx){
+  if(audioPreparation.requested)pendingRopePierce={closingSpeed,at:performance.now()};
+  return;
+ }
+ if(sample.voices>=2)return;
  let source,volume;
  try{
   source=audioCtx.createBufferSource();source.buffer=sample.buffer;
@@ -1760,7 +1786,7 @@ function reset(run=false){
  if(run)stopStartupPreparation();
  seed=3947+(rounds++*813);p=createActor(0,W*.25,H*.5);cameraAngle=filteredCameraTarget=p.aim+Math.PI/2;
  if(!spectating&&headingView())centerFollowAim(p);
- ending=null;defeatedEnemy=null;
+ ending=null;defeatedEnemy=null;pendingRopePierce=null;
  bullets=[];bulletFades=[];activationPreviewFades=[];effects=[];woundParticles=[];damageNumbers=[];damageNumberIds=[0,0];elapsed=0;kills=0;hits=0;intercepts=0;shots=0;enemyDelay=0;shotId=0;accumulator=0;last=0;hudAt=-1;
  visualEffectsChanged=false;
  activationTraces.length=0;
