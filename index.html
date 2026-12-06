@@ -21,7 +21,7 @@ main{--arena-gap:8px;max-width:1200px;margin:auto}
 .game-title{display:flex;align-items:center;gap:8px;min-width:0}
 h1{font-size:24px;line-height:30px;letter-spacing:4px;margin:0;font-weight:500;white-space:nowrap}
 #rope-mode{flex:none}
-#rope-mode[aria-pressed="true"] .rope-enter,#rope-mode[aria-pressed="false"] .rope-return{display:none}
+#rope-mode[aria-pressed="true"] .mode-enter,#rope-mode[aria-pressed="false"] .mode-return{display:none}
 .tools{display:flex;align-items:center;gap:6px;grid-column:-2}
 .tools>button,.settings>summary,#rope-mode{display:grid;place-items:center;width:32px;height:32px;padding:0}
 #language{font-size:11px;line-height:1}
@@ -85,7 +85,8 @@ kbd{display:inline-block;color:var(--ink);font:inherit;padding:3px 6px;border:1p
 .settings-panel{position:fixed;z-index:2;inset:var(--toolbar-bottom,136px) 0 0 auto;width:min(520px,100%);overflow:auto;overscroll-behavior:contain;padding:16px 20px 20px;background:var(--bg);border:1px solid var(--line)}
 summary{list-style:none}
 summary::-webkit-details-marker{display:none}
-.match-options{display:grid;grid-column:-3;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:4px;width:244px}
+.match-options{--match-options-width:244px;display:grid;grid-column:-3;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:4px;width:var(--match-options-width)}
+.match-options:has(#rope-weapon:not([hidden])){--match-options-width:296px;grid-template-columns:48px minmax(0,1.1fr) minmax(0,1fr)}
 .match-options select{width:100%;min-width:0;height:32px;font-size:12px;padding:4px 6px;text-overflow:ellipsis}
 .settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 28px;margin:12px 0 20px;align-items:start}
 @media(width > 520px){
@@ -157,7 +158,7 @@ main[data-touch] .play-area:fullscreen{
 }
 @media(max-width:1120px){
   .top{grid-template-columns:1fr auto auto}
-  .match-options{grid-area:2/1/3/-1;justify-self:end;width:min(244px,100%)}
+  .match-options{grid-area:2/1/3/-1;justify-self:end;width:min(var(--match-options-width),100%)}
 }
 .settings-group+.settings-group{margin-top:5px}
 .settings-group>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;padding:5px 10px}
@@ -209,8 +210,14 @@ html[lang="en"] h1{letter-spacing:.02em}
 <body>
 <main>
  <header class="top">
-  <div class="game-title"><h1>近场</h1><button id="rope-mode" type="button" aria-label="↗" aria-pressed="false"><svg class="rope-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M7 4h5v5"/></svg><svg class="rope-return" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button></div>
+  <div class="game-title"><h1>近场</h1>
+    <button id="rope-mode" type="button" aria-label="↗" aria-pressed="false"><svg class="mode-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M7 4h5v5"/></svg><svg class="mode-return" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button>
+  </div>
   <div class="match-options">
+   <select id="rope-weapon" aria-label="武器" hidden>
+    <option value="rope" selected>↗</option>
+    <option value="hammer">●</option>
+   </select>
    <label class="sr-only" for="map">地图</label>
    <select id="map">
     <option value="open" selected>地图 · 空场</option>
@@ -770,6 +777,7 @@ let implosionRequested=false,bulletMirrorRequested=false,dodgeRequested=false,bu
 const SKILL_INTERVAL=.5,skillReadyAt=new Map();
 const BULLET_PAUSE_STEPS=Math.round(1/STEP);
 let state='ready',roundMode,p,enemy,bullets=[],bulletFades=[],activationPreviewFades=[],effects=[],woundParticles=[],damageNumbers=[],damageNumberIds=[0,0],elapsed=0,kills=0,hits=0,intercepts=0,shots=0,enemyDelay=0;
+const WEAPON_MODE_SYMBOLS={rope:'↗',hammer:'●'};
 let previousShootingMap=null,ropeModeSelected=false,ropeStiffenRequested=false,ropeDuel=null;
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
@@ -988,6 +996,7 @@ const ENGLISH={
  "击退系数": "Knockback coefficient",
  "恢复默认": "Restore defaults",
  "玩法说明": "How to play",
+ "武器": "Weapon",
  "参数方案": "Parameter presets",
  "默认": "Default",
  "「默认」方案使用固定参数。1–4 号方案的修改会自动保存。": "Default uses fixed parameters. Edits to presets 1–4 are saved automatically.",
@@ -1757,14 +1766,14 @@ function applyMouseMotion(dx,dy,relative=false){
  }
 }
 function losePad(){flushSettings();const used=moveSource==='pad'||aimSource==='pad';gamepadIndex=null;padPrev=[];padFireDown=false;cancelFireEvents('pad');rightAnchor=rightPrev={x:0,y:0,m:0};if(moveSource==='pad')moveSource='keyboard';if(aimSource==='pad')aimSource='mouse';refreshInput();if(used){pause();toast('手柄已断开');}}
-function selectedMatchMode(){return ropeModeSelected?'rope':$('mode').value;}
+function selectedMatchMode(){return ropeModeSelected?$('rope-weapon').value:$('mode').value;}
 function reset(run=false){
  const nextMode=selectedMatchMode();
- if(nextMode==='rope'&&!isRopeMode()){
+ if(ropeModeSelected&&!isRopeMode()){
   previousShootingMap=mapId;
   setMap('open');
   cancelAudioPreparation();
- }else if(nextMode!=='rope'&&isRopeMode()){
+ }else if(!ropeModeSelected&&isRopeMode()){
   setMap(previousShootingMap??'open');
   previousShootingMap=null;
  }
@@ -1773,6 +1782,7 @@ function reset(run=false){
  $('mode').disabled=isRopeMode();
  $('rope-mode').setAttribute('aria-pressed',String(isRopeMode()));
  $('rope-mode').setAttribute('aria-label',isRopeMode()?'⊕':'↗');
+ $('rope-weapon').hidden=!isRopeMode();
  $('how-to-play').hidden=isRopeMode();
  if(cfg.phosphor){clearPhosphor();phosphorTime=0;}
  hitShakes.length=0;
@@ -1795,7 +1805,7 @@ function reset(run=false){
  clearFireInput();keys.clear();spawnEnemy();constrainActor(p);
  if(isRopeMode()){
   ropeDuel??=createRopeDuel(STEP,emitRopeHitEffects,addWoundDust);
-  ropeDuel.reset();ropeDuel.copyActors(p,enemy);
+  ropeDuel.reset(roundMode==='hammer');ropeDuel.copyActors(p,enemy);
  }
  if(!spectating&&!headingView()&&aimSource==='mouse'&&!pointerWasLocked&&lastMousePosition.clientX!==null){
   Object.assign(mouse,pointerWorld(lastMousePosition));
@@ -1806,12 +1816,12 @@ function reset(run=false){
  state=run?'running':'ready';
  updatePauseButton();updateViewButton();updateHud(true);
  if(run){$('overlay').hidden=true;$('settings').open=false;announce('游戏开始');deferAudioUnlock();}
- else if(isRopeMode())showOverlay('↗','','开始');
+ else if(isRopeMode())showOverlay(WEAPON_MODE_SYMBOLS[roundMode],'','开始');
  else showOverlay('','','开始');
 }
 function isPracticeMode(){return roundMode==='practice'||roundMode==='practice-dodge';}
 function isSpectatorMode(){return roundMode==='spectate';}
-function isRopeMode(){return roundMode==='rope';}
+function isRopeMode(){return roundMode==='rope'||roundMode==='hammer';}
 function spawnEnemy(){
  const x=W*.75,y=H*.5;
  enemy=createActor(1,x,y);enemy.aim=Math.atan2(p.y-y,p.x-x);constrainActor(enemy);
@@ -1856,7 +1866,7 @@ function pause(focusLost=false){
  const spectating=isSpectatorMode();
  mouseFocusInterrupted=focusLost&&aimSource==='mouse'&&!spectating;
  state='paused';hitShakes.length=0;releaseMouse();clearFireInput();keys.clear();updatePauseButton();
- showOverlay(isRopeMode()?'↗':'暂停中',spectating||isRopeMode()?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
+ showOverlay(isRopeMode()?WEAPON_MODE_SYMBOLS[roundMode]:'暂停中',spectating||isRopeMode()?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
 }
 function resume(){if(state!=='paused')return;state='running';mouseFocusInterrupted=false;renderStepReady=false;accumulator=0;last=0;$('overlay').hidden=true;updatePauseButton();$('settings').open=false;deferAudioUnlock();}
 function togglePause(){if(state==='running')pause();else if(state==='paused')resume();}
@@ -1865,7 +1875,7 @@ function beginEnding(){
 }
 function finishRopeDuel(){
  flushSettings();
- ending={age:0,duration:ropeDuel.endingPause,result:'finished',values:{},title:'↗',copy:'',announcement:'本局结束',actors:[p,enemy]};
+ ending={age:0,duration:ropeDuel.endingPause,result:'finished',values:{},title:WEAPON_MODE_SYMBOLS[roundMode],copy:'',announcement:'本局结束',actors:[p,enemy]};
  beginEnding();
 }
 function finish(won){
@@ -1896,8 +1906,10 @@ function updateEnding(dt){
  if(state!=='ending'||!ending)return;
  hitProjectiles.length=0;
  ending.age=Math.min(ending.duration,ending.age+dt);
- if(isRopeMode())ropeDuel.stepEndingEffects();
- else{
+ if(isRopeMode()){
+  ropeDuel.stepEndingEffects();
+  if(roundMode==='hammer')ropeDuel.copyActors(p,enemy);
+ }else{
   advanceMapMechanics(dt);
   for(const actor of ending.actors){if(actor){updateActorHitMarks(actor,dt);moveActor(actor,0,0,.16,dt);}}
   if(ending.actors[0]&&ending.actors[1])separateActors(ending.actors[0],ending.actors[1]);
@@ -3116,9 +3128,10 @@ function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage
   flashVx:contact.vx??inheritedVx,flashVy:contact.vy??inheritedVy,particles,mist,dust});
  visualEffectsChanged=true;
 }
-function emitRopeHitEffects(contact,vx,vy,team,closingSpeed,offset){
+function emitRopeHitEffects(contact,vx,vy,team,closingSpeed,offset,damage){
  const strength=clamp(closingSpeed/DEFAULTS.launchSpeed,.08,1.5);
  impactEffect(contact,strength,vx,vy,0,0,team,offset,true);
+ if(roundMode==='hammer')addHitShake(damage/COMBAT_DISPLAY_SCALE,team===0,-contact.nx,-contact.ny);
  playRopePierceSound(closingSpeed);
 }
 function interceptEffect(x,y){effects.push({kind:'intercept',x,y,age:0,life:.18});capEffectCount();}
@@ -4929,7 +4942,7 @@ function beginSkillCooldown(skill){
  return true;
 }
 // The rope duel retains its original units and two 240 Hz substeps per world step.
-function createRopeDuel(worldStep,onPierce,onWoundDust){
+function createRopeDuel(worldStep,onHit,onWoundDust){
   const W = 960;
   const H = 600;
   const SUBSTEPS = 2;
@@ -4972,6 +4985,17 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const TIP_RELEASE_GAP = 3;
   const TIP_FIRST_ALIGNMENT = .42;
   const TIP_GUIDE_ACCELERATION = 365;
+  const TIP_INVERSE_MASS = .65;
+  const HAMMER_MASS_RATIO = 1.5;
+  const HAMMER_BEND_STIFFNESS = 0;
+  const HAMMER_RADIUS = 6;
+  const HAMMER_CONTACT_RADIUS = BODY_RADIUS + HAMMER_RADIUS;
+  const HAMMER_RESTITUTION = .35;
+  const HAMMER_DAMAGE_SPEED = 55;
+  const HAMMER_DAMAGE_PER_IMPULSE = 1.5;
+  const HAMMER_BODY_MASS_RATIO = 1;
+  const HAMMER_BODY_INVERSE_MASS = TIP_INVERSE_MASS / HAMMER_MASS_RATIO / HAMMER_BODY_MASS_RATIO;
+  const HAMMER_MAX_PULL_ACCELERATION = 2000;
   const TISSUE_STIFFNESS = 1750;
   const DAMAGE_PER_IMPULSE = 9;
   const HIT_MARK_TIME = .65;
@@ -5002,25 +5026,32 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function makeActor(x, y, angle, team) {
+    const tipInverseMass = TIP_INVERSE_MASS * tipGuideScale;
     const nodes = Array.from({ length: LINKS + 1 }, (_, index) => {
       const length = LINK_REST * index;
       const px = x + Math.cos(angle) * length;
       const py = y + Math.sin(angle) * length;
-      return { x: px, y: py, px, py, vx: 0, vy: 0, invMass: index === 0 ? 0 : index === LINKS ? .65 : 1.8 };
+      return { x: px, y: py, px, py, vx: 0, vy: 0, invMass: index === 0 ? 0 : index === LINKS ? tipInverseMass : 1.8 };
     });
     return { x, y, px: x, py: y, vx: 0, vy: 0, angle, team, hp: MAX_HEALTH, nodes, tip: nodes.at(-1),
       stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
-      shaftCompression: new Float64Array(LINKS), frameShaftCompression: new Float64Array(LINKS),
-      stiffenTime: 0, recovery: 0, tipContact: null, woundTrail: null };
+      shaftCompression: hammer ? null : new Float64Array(LINKS),
+      frameShaftCompression: hammer ? null : new Float64Array(LINKS),
+      stiffenTime: 0, recovery: 0, tipContact: null, hammerContact: false,
+      knockbackX: 0, knockbackY: 0, woundTrail: null };
   }
 
   let player;
   let enemy;
+  let hammer;
+  let tipGuideScale;
   let clock = 0;
   let stepOffset = 0;
   const hitMarks = [];
 
-  function reset() {
+  function reset(useHammer) {
+    hammer = useHammer;
+    tipGuideScale = hammer ? 1 / HAMMER_MASS_RATIO : 1;
     const spawnOffset = ROPE_REST_LENGTH + 20;
     player = makeActor(W / 2 - spawnOffset, H / 2, 0, 0);
     enemy = makeActor(W / 2 + spawnOffset, H / 2, Math.PI, 1);
@@ -5033,7 +5064,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     for (const actor of [player, enemy]) {
       actor.frameX = actor.x;
       actor.frameY = actor.y;
-      actor.frameShaftCompression.set(actor.shaftCompression);
+      actor.frameShaftCompression?.set(actor.shaftCompression);
       actor.frameTipSpeedSquared = actor.tip.vx ** 2 + actor.tip.vy ** 2;
       for (const node of actor.nodes) {
         node.frameX = node.x;
@@ -5101,14 +5132,15 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const ny = dy / distance;
     const strafe = .63 * Math.sin(clock * 2.45) + .18 * Math.sin(clock * 5.2);
     const side = Math.sin(clock * 2.45 + .8);
-    const desiredDistance = ROPE_REST_LENGTH + (enemy.stiffenTime > 0 ? -22 : 25);
+    const desiredDistance = ROPE_REST_LENGTH + (hammer ? 5 : enemy.stiffenTime > 0 ? -22 : 25);
     const advance = clamp((distance - desiredDistance) / 47, -.75, 1);
     moveActor(enemy, nx * advance - ny * strafe, ny * advance + nx * strafe);
 
     const tip = enemy.tip;
     const lead = .075;
-    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? 23 : 8);
+    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? (hammer ? 90 : 23) : 8);
     aimAt(enemy, player.x + player.vx * lead - ny * lateralAim, player.y + player.vy * lead + nx * lateralAim);
+    if (hammer) return;
     const tipX = player.x + player.vx * lead - tip.x;
     const tipY = player.y + player.vy * lead - tip.y;
     const along = tipX * nx + tipY * ny;
@@ -5122,8 +5154,10 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const { nodes, angle } = actor;
     const ux = Math.cos(angle);
     const uy = Math.sin(angle);
-    actor.stiffenTime = Math.max(0, actor.stiffenTime - STEP);
-    actor.recovery = Math.max(0, actor.recovery - STEP);
+    if (!hammer) {
+      actor.stiffenTime = Math.max(0, actor.stiffenTime - STEP);
+      actor.recovery = Math.max(0, actor.recovery - STEP);
+    }
     Object.assign(nodes[0], { x: actor.x, y: actor.y, px: actor.px, py: actor.py, vx: actor.vx, vy: actor.vy });
     actor.stretch.fill(0);
 
@@ -5138,9 +5172,11 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const offset = bearing / FAN_HALF_ANGLE;
       // The restoring force grows with angular error and stays smooth through the fan edges.
       const turn = MAX_TURN_ACCELERATION * Math.tanh(offset * 14.4 * radius / MAX_TURN_ACCELERATION);
-      const forward = point === actor.tip ? TIP_GUIDE_ACCELERATION : 110;
-      point.vx = actor.vx + (point.vx - actor.vx) * ROPE_DRAG + (ux * forward + dy / radius * turn) * STEP;
-      point.vy = actor.vy + (point.vy - actor.vy) * ROPE_DRAG + (uy * forward - dx / radius * turn) * STEP;
+      const isTip = point === actor.tip;
+      const forward = isTip ? TIP_GUIDE_ACCELERATION : 110;
+      const guideStep = isTip ? STEP * tipGuideScale : STEP;
+      point.vx = actor.vx + (point.vx - actor.vx) * ROPE_DRAG + (ux * forward + dy / radius * turn) * guideStep;
+      point.vy = actor.vy + (point.vy - actor.vy) * ROPE_DRAG + (uy * forward - dx / radius * turn) * guideStep;
       point.x += point.vx * STEP;
       point.y += point.vy * STEP;
     }
@@ -5148,17 +5184,17 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
 
   function solveRope(actor, target) {
     const { nodes, stretch, shaftContacts, shaftCompression } = actor;
-    const rigidity = Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
+    const rigidity = hammer ? 0 : Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
     const tensionStiffness = mix(REST_TENSION_STIFFNESS, STIFFENED_TENSION_STIFFNESS, rigidity);
     const compliance = 1 / (tensionStiffness * STEP * STEP);
     const minLength = mix(LINK_MIN, LINK_REST, rigidity);
     const compressionResponse = mix(1 / 3, 1, rigidity);
     const compressionEnergyScale = .5 * compressionResponse;
     const midpointStiffness = STIFFENED_BEND_STIFFNESS * rigidity;
-    const bendingStiffness = REST_BEND_STIFFNESS * (1 - rigidity);
+    const bendingStiffness = hammer ? HAMMER_BEND_STIFFNESS : REST_BEND_STIFFNESS * (1 - rigidity);
     const passes = 9;
     shaftContacts.fill(null);
-    shaftCompression.fill(0);
+    shaftCompression?.fill(0);
     for (let pass = 0; pass < passes; pass++) {
       for (let j = 0; j < LINKS; j++) {
         const i = pass % 2 === 0 ? j : LINKS - 1 - j;
@@ -5167,8 +5203,10 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const length = Math.hypot(dx, dy);
-        const shortenedBy = LINK_REST - length;
-        if (shortenedBy > shaftCompression[i]) shaftCompression[i] = shortenedBy;
+        if (shaftCompression) {
+          const shortenedBy = LINK_REST - length;
+          if (shortenedBy > shaftCompression[i]) shaftCompression[i] = shortenedBy;
+        }
         const compressedBy = Math.max(0, minLength - length);
         if (length < 1e-6) continue;
         const inverseMass = a.invMass + b.invMass;
@@ -5183,7 +5221,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
         b.x += dx * correction * b.invMass;
         b.y += dy * correction * b.invMass;
       }
-      straightenShaft(nodes, midpointStiffness, bendingStiffness);
+      if (midpointStiffness || bendingStiffness) straightenShaft(nodes, midpointStiffness, bendingStiffness);
       constrainShaft(actor, target);
       for (let i = 1; i < nodes.length; i++) {
         const point = nodes[i];
@@ -5195,8 +5233,10 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const point = nodes[i];
       point.vx = (point.x - point.px) / STEP;
       point.vy = (point.y - point.py) / STEP;
-      const peakCompression = shaftCompression[i - 1];
-      shaftCompression[i - 1] = compressionEnergyScale * peakCompression * peakCompression;
+      if (shaftCompression) {
+        const peakCompression = shaftCompression[i - 1];
+        shaftCompression[i - 1] = compressionEnergyScale * peakCompression * peakCompression;
+      }
     }
   }
 
@@ -5339,6 +5379,9 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const dy = mix(a.y, b.y, t) - target.y;
       const distance = Math.hypot(dx, dy);
       if (distance >= SHAFT_BODY_RADIUS) continue;
+      // Resolve the hammer head before the attached link can push it off the body.
+      if (hammer && i === LINKS - 1
+          && (b.x - target.x) ** 2 + (b.y - target.y) ** 2 <= HAMMER_CONTACT_RADIUS ** 2) continue;
 
       const prevX = mix(a.px, b.px, t) - target.px;
       const prevY = mix(a.py, b.py, t) - target.py;
@@ -5348,7 +5391,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const normalLength = Math.hypot(normalX, normalY);
       const nx = normalLength > 1e-6 ? normalX / normalLength : Math.cos(actor.angle + Math.PI);
       const ny = normalLength > 1e-6 ? normalY / normalLength : Math.sin(actor.angle + Math.PI);
-      if (i === LINKS - 1) {
+      if (!hammer && i === LINKS - 1) {
         // A point-first entry or an embedded point is handled by the tip contact solver.
         const toward = (a.x - b.x) * nx + (a.y - b.y) * ny;
         const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -5526,28 +5569,87 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * damageDepthWeight, -normalSpeed);
   }
 
+  function resolveHammerContact(attacker, target, inPlay = true) {
+    const { tip } = attacker;
+    const radius = HAMMER_CONTACT_RADIUS;
+    const startX = tip.px - target.px;
+    const startY = tip.py - target.py;
+    const endX = tip.x - target.x;
+    const endY = tip.y - target.y;
+    const dx = endX - startX;
+    const dy = endY - startY;
+    if (startX * startX + startY * startY >= (radius + 1) ** 2) attacker.hammerContact = false;
+    const entry = circleEntryTime(startX, startY, dx, dy, radius);
+    if (entry === null && endX * endX + endY * endY >= radius * radius) return 0;
+
+    const offsetX = entry === null ? endX : startX + dx * entry;
+    const offsetY = entry === null ? endY : startY + dy * entry;
+    const distance = entry === null ? Math.hypot(endX, endY) : radius;
+    const nx = distance > 1e-6 ? offsetX / distance : 1;
+    const ny = distance > 1e-6 ? offsetY / distance : 0;
+    const closing = Math.max(0, -((tip.vx - target.vx) * nx + (tip.vy - target.vy) * ny));
+    const bodyInverseMass = inPlay ? HAMMER_BODY_INVERSE_MASS : 0;
+    const collisionImpulse = (1 + HAMMER_RESTITUTION) * closing / (tip.invMass + bodyInverseMass);
+    const tipVelocityChange = collisionImpulse * tip.invMass;
+    const bodyVelocityChange = collisionImpulse * bodyInverseMass;
+    tip.vx += nx * tipVelocityChange;
+    tip.vy += ny * tipVelocityChange;
+    target.knockbackX -= nx * bodyVelocityChange;
+    target.knockbackY -= ny * bodyVelocityChange;
+    const remaining = entry === null ? 0 : (1 - entry) * STEP;
+    // Include the body's queued velocity change when projecting the post-impact separation.
+    tip.x = target.x + nx * radius + (tip.vx - target.vx + nx * bodyVelocityChange) * remaining;
+    tip.y = target.y + ny * radius + (tip.vy - target.vy + ny * bodyVelocityChange) * remaining;
+
+    const newHit = entry !== null && !attacker.hammerContact;
+    attacker.hammerContact = true;
+    if (!newHit || !inPlay) return 0;
+    const damageImpulse = (1 + HAMMER_RESTITUTION) * Math.max(0, closing - HAMMER_DAMAGE_SPEED) / tip.invMass;
+    const damage = Math.min(target.hp, Math.floor(HAMMER_DAMAGE_PER_IMPULSE * damageImpulse));
+    if (damage > 0) recordHit(attacker, target, nx, ny, closing, damage);
+    return damage;
+  }
+
+  function applyHammerBodyReaction(actor) {
+    const root = actor.nodes[0];
+    const next = actor.nodes[1];
+    const dx = next.x - root.x;
+    const dy = next.y - root.y;
+    // The stretch multiplier is an impulse times the step duration. Apply its reaction to the pinned root.
+    const pullSpeed = Math.min(HAMMER_MAX_PULL_ACCELERATION * STEP, -actor.stretch[0] * HAMMER_BODY_INVERSE_MASS / STEP);
+    const pull = pullSpeed / Math.max(1e-6, Math.hypot(dx, dy));
+    actor.vx += actor.knockbackX + dx * pull;
+    actor.vy += actor.knockbackY + dy * pull;
+    actor.knockbackX = 0;
+    actor.knockbackY = 0;
+  }
+
   function accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse, closing) {
     contact.pendingDamage += DAMAGE_PER_IMPULSE * effortImpulse;
     const damage = Math.min(target.hp, Math.floor(contact.pendingDamage));
     if (damage <= 0) return 0;
     contact.pendingDamage -= damage;
     contact.totalDamage += damage;
+    contact.mark = recordHit(attacker, target, nx, ny, closing, damage, contact.mark);
+    return damage;
+  }
 
-    if (!contact.mark) {
-      onPierce({
+  function recordHit(attacker, target, nx, ny, closing, damage, mark = null) {
+    if (!mark) {
+      onHit({
         x: (target.x + nx * BODY_RADIUS) * scale, y: (target.y + ny * BODY_RADIUS) * scale,
         nx, ny, vx: attacker.tip.vx * scale, vy: attacker.tip.vy * scale
-      }, target.vx * scale, target.vy * scale, target.team, closing * scale, stepOffset);
+      }, target.vx * scale, target.vy * scale, target.team, closing * scale, stepOffset, damage);
     }
-    if (!contact.mark || clock - contact.mark.at >= HIT_MARK_TIME) {
-      contact.mark = { x: 0, y: 0, team: target.team, damage: 0, at: clock };
-      hitMarks.push(contact.mark);
+    if (!mark || clock - mark.at >= HIT_MARK_TIME) {
+      mark = { x: 0, y: 0, team: target.team, damage: 0, at: clock };
+      hitMarks.push(mark);
     }
-    contact.mark.x = target.x + nx * BODY_RADIUS;
-    contact.mark.y = target.y + ny * BODY_RADIUS;
-    contact.mark.at = clock;
-    contact.mark.damage += damage;
-    return damage;
+    mark.x = target.x + nx * BODY_RADIUS;
+    mark.y = target.y + ny * BODY_RADIUS;
+    mark.at = clock;
+    mark.damage += damage;
+    return mark;
   }
 
   function updateWoundTrail(attacker, target) {
@@ -5588,8 +5690,16 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     }
   }
 
+  function advanceRopes() {
+    predictRope(player);
+    predictRope(enemy);
+    solveRope(player, enemy);
+    solveRope(enemy, player);
+  }
+
   function step(input) {
     rememberPoses();
+    const resolveContact = hammer ? resolveHammerContact : resolveTipContact;
     for (let i = 0; i < SUBSTEPS; i++) {
       clock += STEP;
       stepOffset = (i + 1) * STEP;
@@ -5600,18 +5710,20 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       controlEnemy();
       separateActors(player, enemy);
       if (input.aimPoint) aimAt(player, input.aimPoint.x / scale, input.aimPoint.y / scale);
-      if (i === 0 && input.press) requestStiffen(player);
-      predictRope(player);
-      predictRope(enemy);
-      solveRope(player, enemy);
-      solveRope(enemy, player);
+      if (!hammer && i === 0 && input.press) requestStiffen(player);
+      advanceRopes();
       applyRopeResistance(player.nodes, enemy.nodes);
       repelShaft(player, enemy);
       repelShaft(enemy, player);
-      const enemyDamage = resolveTipContact(player, enemy);
-      const playerDamage = resolveTipContact(enemy, player);
-      updateWoundTrail(player, enemy);
-      updateWoundTrail(enemy, player);
+      const enemyDamage = resolveContact(player, enemy);
+      const playerDamage = resolveContact(enemy, player);
+      if (hammer) {
+        applyHammerBodyReaction(player);
+        applyHammerBodyReaction(enemy);
+      } else {
+        updateWoundTrail(player, enemy);
+        updateWoundTrail(enemy, player);
+      }
       enemy.hp -= enemyDamage;
       player.hp -= playerDamage;
       if (player.hp === 0 || enemy.hp === 0) return true;
@@ -5620,6 +5732,18 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function stepEndingEffects() {
+    if (hammer) {
+      rememberPoses();
+      for (let i = 0; i < SUBSTEPS; i++) {
+        moveActor(player, 0, 0);
+        moveActor(enemy, 0, 0);
+        separateActors(player, enemy);
+        advanceRopes();
+        resolveHammerContact(player, enemy, false);
+        resolveHammerContact(enemy, player, false);
+      }
+      return;
+    }
     for (let i = 0; i < SUBSTEPS; i++) {
       stepOffset = (i + 1) * STEP;
       updateWoundTrail(player, enemy);
@@ -5647,9 +5771,9 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const dx = tip.x - neck.x;
     const dy = tip.y - neck.y;
     const angle = Math.atan2(dy, dx);
-    const baseX = tip.x - TIP_NOTCH_DISTANCE * Math.cos(angle);
-    const baseY = tip.y - TIP_NOTCH_DISTANCE * Math.sin(angle);
-    const endsPastNeck = dx * dx + dy * dy > TIP_NOTCH_DISTANCE ** 2;
+    const baseX = hammer ? tip.x : tip.x - TIP_NOTCH_DISTANCE * Math.cos(angle);
+    const baseY = hammer ? tip.y : tip.y - TIP_NOTCH_DISTANCE * Math.sin(angle);
+    const endsPastNeck = hammer || dx * dx + dy * dy > TIP_NOTCH_DISTANCE ** 2;
     const lastControl = endsPastNeck ? LINKS - 1 : LINKS - 2;
     ctx.save();
     ctx.beginPath();
@@ -5704,7 +5828,11 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     }
     if (hasSolidRun) ctx.stroke();
     ctx.restore();
-    drawTip(actor, angle);
+    if (hammer) {
+      circle(tip.x, tip.y, HAMMER_RADIUS);
+      ctx.fillStyle = actor.tipColor;
+      ctx.fill();
+    } else drawTip(actor, angle);
   }
 
   function drawTip(actor, angle) {
@@ -5751,11 +5879,15 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     const color = actor.team === 0 ? C.player : C.enemy;
     const lightPalette = ropeLightPalette(color);
     const nodes = actor.nodes.map((point, i) => {
-      const compression = i < LINKS ? mix(actor.frameShaftCompression[i], actor.shaftCompression[i], alpha) : 0;
-      const light = ROPE_WHITE_LIMIT * clamp(compression * SHAFT_LIGHT_GAIN, 0, 1);
+      let shaftColor = lightPalette[0];
+      if (actor.shaftCompression && i < LINKS) {
+        const compression = mix(actor.frameShaftCompression[i], actor.shaftCompression[i], alpha);
+        const light = ROPE_WHITE_LIMIT * clamp(compression * SHAFT_LIGHT_GAIN, 0, 1);
+        shaftColor = lightPalette[Math.round(light * ROPE_LIGHT_LEVELS)];
+      }
       return {
         x: mix(point.frameX, point.x, alpha), y: mix(point.frameY, point.y, alpha),
-        shaftColor: lightPalette[Math.round(light * ROPE_LIGHT_LEVELS)]
+        shaftColor
       };
     });
     const tipSpeedSquared = mix(actor.frameTipSpeedSquared, actor.tip.vx ** 2 + actor.tip.vy ** 2, alpha);
@@ -5786,7 +5918,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     if (cfg.showDamageNumbers) for (const mark of hitMarks) drawHitMark(mark);
     if (pointer) {
       ctx.lineWidth = 1.25;
-      ctx.strokeStyle = canStiffen(player) ? '#c8dbd5' : '#81918e';
+      ctx.strokeStyle = hammer || canStiffen(player) ? '#c8dbd5' : '#81918e';
       circle(pointer.x / scale, pointer.y / scale, 4);
       ctx.stroke();
     }
@@ -7224,7 +7356,7 @@ window.addEventListener('keydown',e=>{
   return;
  }
  if(e.code==='Space'){
-  if(isRopeMode()&&state==='running')ropeStiffenRequested=true;
+  if(roundMode==='rope'&&state==='running')ropeStiffenRequested=true;
   else if(ending?.result===state){startOrResume();if(aimSource==='mouse')captureMouse();}
   return;
  }
@@ -7290,6 +7422,9 @@ function applyMatchMode(control){
  if(!run){scheduleStartupPreparation();queueAudioPreparation();}
 }
 $('mode').addEventListener('change',e=>applyMatchMode(e.currentTarget));
+$('rope-weapon').addEventListener('change',e=>{
+ if(isRopeMode())applyMatchMode(e.currentTarget);
+});
 $('rope-mode').addEventListener('click',e=>{
  ropeModeSelected=!ropeModeSelected;
  applyMatchMode(e.currentTarget);
@@ -7423,7 +7558,9 @@ function restoreSettings(){
   const mode=saved.mode==='hard1'?'hard':saved.mode;
   if(difficulty!==saved.difficulty||mode!==saved.mode)rewrite=true;
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
-  ropeModeSelected=mode==='rope';
+  ropeModeSelected=Object.hasOwn(WEAPON_MODE_SYMBOLS,mode);
+  const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
+  $('rope-weapon').value=savedWeapon==='hammer'?'hammer':'rope';
   const shootingMode=ropeModeSelected?(saved.shootingMode??cfg.difficulty):mode;
   if(typeof shootingMode==='string'&&(Object.hasOwn(BOT_LEVELS,shootingMode)||shootingMode==='practice'||shootingMode==='practice-dodge'||shootingMode==='spectate')){
    $('mode').value=shootingMode;if(Object.hasOwn(BOT_LEVELS,shootingMode))cfg.difficulty=shootingMode;
@@ -7453,7 +7590,7 @@ function writeSettings(presets,slot,values){
  }
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
  const saved={version:1,gameplayDefaultsVersion:GAMEPLAY_DEFAULTS_VERSION,values:savedValues,presets,presetSlot:slot,autoPresets:true,
-  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
+  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,ropeWeapon:$('rope-weapon').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
  try{
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(saved));
