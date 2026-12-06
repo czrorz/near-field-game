@@ -232,8 +232,7 @@ html[lang="en"] h1{letter-spacing:.02em}
     <option value="maze">地图 · 吸收迷宫</option>
     <option value="divided">地图 · 隔离带</option>
    </select>
-   <label class="sr-only" for="mode">模式与难度</label>
-   <select id="mode">
+   <select id="mode" aria-label="模式与难度">
     <option value="beginner">人机 · 入门</option>
     <option value="easy" selected>人机 · 简单</option>
     <option value="normal">人机 · 标准</option>
@@ -242,6 +241,11 @@ html[lang="en"] h1{letter-spacing:.02em}
     <option value="practice">练习 · 固定靶</option>
     <option value="practice-dodge">练习 · 移动靶</option>
     <option value="spectate">对局模拟</option>
+   </select>
+   <select id="rope-difficulty" aria-label="模式与难度" hidden>
+    <option value="easy" selected>人机 · 简单</option>
+    <option value="normal">人机 · 普通</option>
+    <option value="hard">人机 · 困难</option>
    </select>
   </div>
   <div class="tools">
@@ -906,6 +910,7 @@ const ENGLISH={
  "模式与难度": "Mode and difficulty",
  "人机 · 入门": "Bot · Beginner",
  "人机 · 简单": "Bot · Easy",
+ "人机 · 普通": "Bot · Normal",
  "人机 · 标准": "Bot · Normal",
  "人机 · 进阶": "Bot · Advanced",
  "人机 · 困难": "Bot · Hard",
@@ -1779,7 +1784,8 @@ function reset(run=false){
  }
  roundMode=nextMode;
  $('map').value=mapId;$('map').disabled=isRopeMode();
- $('mode').disabled=isRopeMode();
+ $('mode').hidden=$('mode').disabled=isRopeMode();
+ $('rope-difficulty').hidden=!isRopeMode();
  $('rope-mode').setAttribute('aria-pressed',String(isRopeMode()));
  $('rope-mode').setAttribute('aria-label',isRopeMode()?'⊕':'↗');
  $('rope-weapon').hidden=!isRopeMode();
@@ -1805,7 +1811,7 @@ function reset(run=false){
  clearFireInput();keys.clear();spawnEnemy();constrainActor(p);
  if(isRopeMode()){
   ropeDuel??=createRopeDuel(STEP,emitRopeHitEffects,addWoundDust);
-  ropeDuel.reset(roundMode==='hammer');ropeDuel.copyActors(p,enemy);
+  ropeDuel.reset(roundMode==='hammer',$('rope-difficulty').value);ropeDuel.copyActors(p,enemy);
  }
  if(!spectating&&!headingView()&&aimSource==='mouse'&&!pointerWasLocked&&lastMousePosition.clientX!==null){
   Object.assign(mouse,pointerWorld(lastMousePosition));
@@ -5045,17 +5051,31 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   let enemy;
   let hammer;
   let tipGuideScale;
+  let botDifficulty;
+  let botAdvanceUntil;
+  let botEvadeUntil;
+  let botEvadeSide;
+  let botHammerSwing;
   let clock = 0;
   let stepOffset = 0;
   const hitMarks = [];
 
-  function reset(useHammer) {
+  function setDifficulty(difficulty) {
+    botDifficulty = difficulty;
+    botAdvanceUntil = -Infinity;
+    botEvadeUntil = -Infinity;
+    botEvadeSide = 0;
+    botHammerSwing = { phase: 'idle', side: 1, until: 0 };
+  }
+
+  function reset(useHammer, difficulty) {
     hammer = useHammer;
     tipGuideScale = hammer ? 1 / HAMMER_MASS_RATIO : 1;
     const spawnOffset = ROPE_REST_LENGTH + 20;
     player = makeActor(W / 2 - spawnOffset, H / 2, 0, 0);
     enemy = makeActor(W / 2 + spawnOffset, H / 2, Math.PI, 1);
     clock = 0;
+    setDifficulty(difficulty);
     hitMarks.length = 0;
     rememberPoses();
   }
@@ -5124,6 +5144,103 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     actor.recovery = STIFFEN_RECOVERY;
   }
 
+  function tipWillReach(tip, target, horizon, radius, minClosingSpeed) {
+    const dx = target.x - tip.x;
+    const dy = target.y - tip.y;
+    const vx = tip.vx - target.vx;
+    const vy = tip.vy - target.vy;
+    const approach = dx * vx + dy * vy;
+    if (approach <= 0 || approach ** 2 < minClosingSpeed ** 2 * (dx ** 2 + dy ** 2)) return false;
+    const time = Math.min(horizon, approach / (vx ** 2 + vy ** 2));
+    return (dx - vx * time) ** 2 + (dy - vy * time) ** 2 <= radius ** 2;
+  }
+
+  function controlHardHammer(distance, nx, ny, strafe, evading, countering) {
+    const swing = botHammerSwing;
+    if ((swing.phase === 'swing' && clock >= swing.until) || (swing.phase === 'windup' && evading)) {
+      swing.phase = 'idle';
+      swing.until = clock + .14;
+    }
+
+    if (!evading && swing.phase === 'idle' && clock >= swing.until
+        && distance <= ROPE_REST_LENGTH + (countering ? 17 : 12)) {
+      const tipSide = cross(nx, ny, enemy.tip.x - enemy.x, enemy.tip.y - enemy.y);
+      swing.side = Math.abs(tipSide) > 16 ? Math.sign(tipSide) : -swing.side;
+      swing.phase = 'windup';
+      swing.until = clock + (countering ? .38 : .47);
+    }
+
+    if (swing.phase === 'windup') {
+      const tipSide = cross(nx, ny, enemy.tip.x - enemy.x, enemy.tip.y - enemy.y);
+      if (swing.side * tipSide >= 110 || clock >= swing.until) {
+        // Reverse the aim once the head is far enough to the side to build a sweep.
+        swing.phase = 'swing';
+        swing.until = clock + .46;
+      }
+    }
+
+    const windingUp = swing.phase === 'windup';
+    const swinging = swing.phase === 'swing';
+    const attacking = windingUp || swinging;
+    const desiredDistance = ROPE_REST_LENGTH + 6;
+    const advance = evading ? -.85 : attacking ? 0 : clamp((distance - desiredDistance) / 36, -.75, 1);
+    const attackStrafe = swing.side * (windingUp ? .30 : -.78);
+    const lateral = evading ? .65 * botEvadeSide : attacking ? attackStrafe : .75 * strafe;
+    moveActor(enemy, nx * advance - ny * lateral, ny * advance + nx * lateral);
+
+    const lateralAim = swing.side * (windingUp ? 300 : swinging ? -300 : 0);
+    const lead = .093;
+    aimAt(enemy, player.x + player.vx * lead - ny * lateralAim, player.y + player.vy * lead + nx * lateralAim);
+  }
+
+  function controlTacticalEnemy(distance, nx, ny, strafe, side) {
+    const hard = botDifficulty === 'hard';
+    const contactRadius = hammer ? HAMMER_CONTACT_RADIUS : BODY_RADIUS;
+    const minClosingSpeed = hammer ? HAMMER_DAMAGE_SPEED : 24;
+    const swingCommitted = hammer && botHammerSwing.phase === 'swing' && clock < botHammerSwing.until;
+    if (hard && !swingCommitted && tipWillReach(player.tip, enemy, .22, contactRadius + 10, minClosingSpeed)) {
+      if (clock >= botEvadeUntil) {
+        const tipSide = cross(nx, ny, player.tip.x - enemy.x, player.tip.y - enemy.y);
+        botEvadeSide = tipSide === 0 ? (side < 0 ? -1 : 1) : -Math.sign(tipSide);
+      }
+      botEvadeUntil = clock + .14;
+      botAdvanceUntil = -Infinity;
+    }
+
+    const evading = clock < botEvadeUntil;
+    const countering = hard && !evading && clock < botEvadeUntil + .22;
+    if (hard && hammer) {
+      controlHardHammer(distance, nx, ny, strafe, evading, countering);
+      return;
+    }
+    const attackRadius = contactRadius + (countering ? 33 : 23);
+    if (enemy.tipContact?.inside) {
+      botAdvanceUntil = -Infinity;
+    } else if (!evading && tipWillReach(enemy.tip, player, hard ? .20 : .16, attackRadius, minClosingSpeed * .55)) {
+      botAdvanceUntil = clock + .19;
+    }
+    const attacking = clock < botAdvanceUntil;
+    const engageDistance = ROPE_REST_LENGTH - (hammer ? 17 : 22);
+    const waitDistance = ROPE_REST_LENGTH + (hammer ? 25 : 28);
+    const desiredDistance = attacking ? engageDistance : waitDistance;
+    const advance = evading ? -.85 : clamp((distance - desiredDistance) / (attacking ? 27 : 50), -.75, 1);
+    const lateral = evading ? .65 * botEvadeSide : strafe * (attacking ? .55 : .85);
+    moveActor(enemy, nx * advance - ny * lateral, ny * advance + nx * lateral);
+
+    const lead = hard ? .093 : .075;
+    const aimX = player.x + player.vx * lead;
+    const aimY = player.y + player.vy * lead;
+    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? (hammer ? 90 : attacking ? 9 : 23) : 8);
+    aimAt(enemy, aimX - ny * lateralAim, aimY + nx * lateralAim);
+
+    if (hammer || !attacking) return;
+    const tipX = aimX - enemy.tip.x;
+    const tipY = aimY - enemy.tip.y;
+    const along = tipX * nx + tipY * ny;
+    const across = cross(nx, ny, tipX, tipY);
+    if (along > 7 && along < 58 && Math.abs(across) < 25) requestStiffen(enemy);
+  }
+
   function controlEnemy() {
     const dx = player.x - enemy.x;
     const dy = player.y - enemy.y;
@@ -5132,6 +5249,10 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const ny = dy / distance;
     const strafe = .63 * Math.sin(clock * 2.45) + .18 * Math.sin(clock * 5.2);
     const side = Math.sin(clock * 2.45 + .8);
+    if (botDifficulty !== 'easy') {
+      controlTacticalEnemy(distance, nx, ny, strafe, side);
+      return;
+    }
     const desiredDistance = ROPE_REST_LENGTH + (hammer ? 5 : enemy.stiffenTime > 0 ? -22 : 25);
     const advance = clamp((distance - desiredDistance) / 47, -.75, 1);
     moveActor(enemy, nx * advance - ny * strafe, ny * advance + nx * strafe);
@@ -5925,7 +6046,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     ctx.restore();
   }
 
-  return {reset,step,stepEndingEffects,copyActors,draw,drawNumbers,endingPause:ENDING_PAUSE_MS/1000};
+  return {reset,setDifficulty,step,stepEndingEffects,copyActors,draw,drawNumbers,endingPause:ENDING_PAUSE_MS/1000};
 }
 
 function simulateRopeDuel(dt,control){
@@ -7422,6 +7543,12 @@ function applyMatchMode(control){
  if(!run){scheduleStartupPreparation();queueAudioPreparation();}
 }
 $('mode').addEventListener('change',e=>applyMatchMode(e.currentTarget));
+$('rope-difficulty').addEventListener('change',e=>{
+ if(!isRopeMode())return;
+ ropeDuel.setDifficulty(e.currentTarget.value);
+ saveSettings();
+ if(state==='running')e.currentTarget.blur();
+});
 $('rope-weapon').addEventListener('change',e=>{
  if(isRopeMode())applyMatchMode(e.currentTarget);
 });
@@ -7561,6 +7688,8 @@ function restoreSettings(){
   ropeModeSelected=Object.hasOwn(WEAPON_MODE_SYMBOLS,mode);
   const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
   $('rope-weapon').value=savedWeapon==='hammer'?'hammer':'rope';
+  const ropeDifficulty=saved.ropeDifficulty;
+  $('rope-difficulty').value=ropeDifficulty==='normal'||ropeDifficulty==='hard'?ropeDifficulty:'easy';
   const shootingMode=ropeModeSelected?(saved.shootingMode??cfg.difficulty):mode;
   if(typeof shootingMode==='string'&&(Object.hasOwn(BOT_LEVELS,shootingMode)||shootingMode==='practice'||shootingMode==='practice-dodge'||shootingMode==='spectate')){
    $('mode').value=shootingMode;if(Object.hasOwn(BOT_LEVELS,shootingMode))cfg.difficulty=shootingMode;
@@ -7590,7 +7719,8 @@ function writeSettings(presets,slot,values){
  }
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
  const saved={version:1,gameplayDefaultsVersion:GAMEPLAY_DEFAULTS_VERSION,values:savedValues,presets,presetSlot:slot,autoPresets:true,
-  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,ropeWeapon:$('rope-weapon').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
+  sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
+  ropeWeapon:$('rope-weapon').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
  try{
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(saved));
