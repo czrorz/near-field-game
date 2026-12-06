@@ -746,8 +746,6 @@ function mapFieldTouchesSegment(x0,y0,x1,y1){
 const BULLET_COLORS=[{ghost:'#90d5ca',solid:'#a9ffe6',core:'#e4fff5'},{ghost:'#deb080',solid:'#ffce89',core:'#fff0d7'}];
 
 // === 02 · Shared settings, runtime state and numeric helpers ===
-// Bump only when a release should apply DEFAULTS once to existing players.
-const GAMEPLAY_DEFAULTS_VERSION=1;
 const COMBAT_DISPLAY_SCALE=1000;
 const DEFAULTS={
  maxHealth:10,actorRadius:15,minRadiusRatio:.7,actorAspect:0,moveSpeed:235,inertia:.45,bodyRepulsion:300,bodyRepulsionRange:100,
@@ -4994,6 +4992,10 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const TIP_INVERSE_MASS = .65;
   const HAMMER_MASS_RATIO = 1.5;
   const HAMMER_BEND_STIFFNESS = 0;
+  const HAMMER_MAX_DRAW_LENGTH = ROPE_REST_LENGTH * 1.5;
+  const HAMMER_MAX_PULL_ACCELERATION = 2000;
+  const HAMMER_LOCKED_MAX_PULL_ACCELERATION = 1800;
+  const HAMMER_RECOIL_END_LENGTH_SQUARED = (LINK_REST + .6) ** 2;
   const HAMMER_RADIUS = 6;
   const HAMMER_CONTACT_RADIUS = BODY_RADIUS + HAMMER_RADIUS;
   const HAMMER_RESTITUTION = .35;
@@ -5001,7 +5003,6 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const HAMMER_DAMAGE_PER_IMPULSE = 1.5;
   const HAMMER_BODY_MASS_RATIO = 1;
   const HAMMER_BODY_INVERSE_MASS = TIP_INVERSE_MASS / HAMMER_MASS_RATIO / HAMMER_BODY_MASS_RATIO;
-  const HAMMER_MAX_PULL_ACCELERATION = 2000;
   const TISSUE_STIFFNESS = 1750;
   const DAMAGE_PER_IMPULSE = 9;
   const HIT_MARK_TIME = .65;
@@ -5043,7 +5044,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
       shaftCompression: hammer ? null : new Float64Array(LINKS),
       frameShaftCompression: hammer ? null : new Float64Array(LINKS),
-      stiffenTime: 0, recovery: 0, tipContact: null, hammerContact: false,
+      stiffenTime: 0, recovery: 0, tipContact: null, hammerContact: false, hammerRecoiling: false,
       knockbackX: 0, knockbackY: 0, woundTrail: null };
   }
 
@@ -5059,6 +5060,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   let clock = 0;
   let stepOffset = 0;
   const hitMarks = [];
+  const chainLengthGradient = new Float64Array((LINKS + 1) * 2);
 
   function setDifficulty(difficulty) {
     botDifficulty = difficulty;
@@ -5109,10 +5111,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     actor.y += actor.vy * STEP;
   }
 
-  function boundActor(actor) {
+  function clampBodyPosition(body) {
     const inset = EDGE + BODY_RADIUS;
-    actor.x = clamp(actor.x, inset, W - inset);
-    actor.y = clamp(actor.y, inset, H - inset);
+    body.x = clamp(body.x, inset, W - inset);
+    body.y = clamp(body.y, inset, H - inset);
+  }
+
+  function boundActor(actor) {
+    clampBodyPosition(actor);
     actor.vx = (actor.x - actor.px) / STEP;
     actor.vy = (actor.y - actor.py) / STEP;
   }
@@ -5142,6 +5148,18 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     if (!canStiffen(actor)) return;
     actor.stiffenTime = STIFFEN_TIME;
     actor.recovery = STIFFEN_RECOVERY;
+  }
+
+  function setHammerHeadLocked(locked) {
+    const tip = player.tip;
+    const inverseMass = locked ? 0 : TIP_INVERSE_MASS * tipGuideScale;
+    if (tip.invMass === inverseMass) return;
+    player.hammerRecoiling = !locked;
+    tip.invMass = inverseMass;
+    tip.px = tip.x;
+    tip.py = tip.y;
+    tip.vx = 0;
+    tip.vy = 0;
   }
 
   function tipWillReach(tip, target, horizon, radius, minClosingSpeed) {
@@ -5271,18 +5289,29 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         && Math.abs(across) < 27 && approaching > -72) requestStiffen(enemy);
   }
 
+  function syncRopeRoot(actor) {
+    const root = actor.nodes[0];
+    root.x = actor.x;
+    root.y = actor.y;
+    root.px = actor.px;
+    root.py = actor.py;
+    root.vx = actor.vx;
+    root.vy = actor.vy;
+  }
+
   function predictRope(actor) {
     const { nodes, angle } = actor;
+    const movingNodeEnd = actor.tip.invMass === 0 ? LINKS : nodes.length;
     const ux = Math.cos(angle);
     const uy = Math.sin(angle);
     if (!hammer) {
       actor.stiffenTime = Math.max(0, actor.stiffenTime - STEP);
       actor.recovery = Math.max(0, actor.recovery - STEP);
     }
-    Object.assign(nodes[0], { x: actor.x, y: actor.y, px: actor.px, py: actor.py, vx: actor.vx, vy: actor.vy });
+    syncRopeRoot(actor);
     actor.stretch.fill(0);
 
-    for (let i = 1; i < nodes.length; i++) {
+    for (let i = 1; i < movingNodeEnd; i++) {
       const point = nodes[i];
       point.px = point.x;
       point.py = point.y;
@@ -5303,8 +5332,51 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     }
   }
 
+  function limitHammerDrawLength(nodes) {
+    let length = 0;
+    let previousX = 0;
+    let previousY = 0;
+    for (let i = 0; i < LINKS; i++) {
+      const dx = nodes[i + 1].x - nodes[i].x;
+      const dy = nodes[i + 1].y - nodes[i].y;
+      const segmentLength = Math.hypot(dx, dy);
+      const inverseLength = segmentLength > 1e-6 ? 1 / segmentLength : 0;
+      const directionX = dx * inverseLength;
+      const directionY = dy * inverseLength;
+      length += segmentLength;
+      chainLengthGradient[2 * i] = previousX - directionX;
+      chainLengthGradient[2 * i + 1] = previousY - directionY;
+      previousX = directionX;
+      previousY = directionY;
+    }
+    const excess = length - HAMMER_MAX_DRAW_LENGTH;
+    if (excess <= 0) return;
+    chainLengthGradient[2 * LINKS] = previousX;
+    chainLengthGradient[2 * LINKS + 1] = previousY;
+
+    // The limit can move the body even though the spring solver treats its anchor as fixed.
+    let inverseMass = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const gx = chainLengthGradient[2 * i];
+      const gy = chainLengthGradient[2 * i + 1];
+      const weight = i === 0 ? HAMMER_BODY_INVERSE_MASS : nodes[i].invMass;
+      inverseMass += weight * (gx * gx + gy * gy);
+    }
+    if (inverseMass < 1e-6) return;
+    const correction = excess / inverseMass;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const distance = (i === 0 ? HAMMER_BODY_INVERSE_MASS : node.invMass) * correction;
+      node.x -= chainLengthGradient[2 * i] * distance;
+      node.y -= chainLengthGradient[2 * i + 1] * distance;
+    }
+  }
+
   function solveRope(actor, target) {
     const { nodes, stretch, shaftContacts, shaftCompression } = actor;
+    const locked = actor.tip.invMass === 0;
+    const recoilInverseMass = actor.hammerRecoiling ? HAMMER_BODY_INVERSE_MASS : 0;
+    const movingNodeEnd = locked ? LINKS : nodes.length;
     const rigidity = hammer ? 0 : Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
     const tensionStiffness = mix(REST_TENSION_STIFFNESS, STIFFENED_TENSION_STIFFNESS, rigidity);
     const compliance = 1 / (tensionStiffness * STEP * STEP);
@@ -5331,26 +5403,33 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         const compressedBy = Math.max(0, minLength - length);
         if (length < 1e-6) continue;
         const inverseMass = a.invMass + b.invMass;
+        const bodyInverseMass = i === 0 ? recoilInverseMass : 0;
         // Per-step accumulated tension gives the rope elastic stretch without resisting slack.
         const old = stretch[i];
-        const tension = Math.min(0, old - (length - LINK_REST + compliance * old) / (inverseMass + compliance));
+        const tension = Math.min(0, old - (length - LINK_REST + compliance * old) / (inverseMass + bodyInverseMass + compliance));
         stretch[i] = tension;
         const compression = compressedBy * compressionResponse / inverseMass;
-        const correction = (tension - old + compression) / length;
-        a.x -= dx * correction * a.invMass;
-        a.y -= dy * correction * a.invMass;
+        const inverseLength = 1 / length;
+        const tensionChange = tension - old;
+        const correction = (tensionChange + compression) * inverseLength;
+        const bodyCorrection = tensionChange * inverseLength * bodyInverseMass;
+        const aCorrection = correction * a.invMass + bodyCorrection;
+        a.x -= dx * aCorrection;
+        a.y -= dy * aCorrection;
         b.x += dx * correction * b.invMass;
         b.y += dy * correction * b.invMass;
       }
       if (midpointStiffness || bendingStiffness) straightenShaft(nodes, midpointStiffness, bendingStiffness);
       constrainShaft(actor, target);
-      for (let i = 1; i < nodes.length; i++) {
+      if (locked && pass >= passes - 3) limitHammerDrawLength(nodes);
+      if (locked || recoilInverseMass) clampBodyPosition(nodes[0]);
+      for (let i = 1; i < movingNodeEnd; i++) {
         const point = nodes[i];
         point.x = clamp(point.x, EDGE, W - EDGE);
         point.y = clamp(point.y, EDGE, H - EDGE);
       }
     }
-    for (let i = 1; i < nodes.length; i++) {
+    for (let i = 1; i < movingNodeEnd; i++) {
       const point = nodes[i];
       point.vx = (point.x - point.px) / STEP;
       point.vy = (point.y - point.py) / STEP;
@@ -5692,6 +5771,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
   function resolveHammerContact(attacker, target, inPlay = true) {
     const { tip } = attacker;
+    const fixedHead = tip.invMass === 0;
     const radius = HAMMER_CONTACT_RADIUS;
     const startX = tip.px - target.px;
     const startY = tip.py - target.py;
@@ -5717,30 +5797,48 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     tip.vy += ny * tipVelocityChange;
     target.knockbackX -= nx * bodyVelocityChange;
     target.knockbackY -= ny * bodyVelocityChange;
-    const remaining = entry === null ? 0 : (1 - entry) * STEP;
-    // Include the body's queued velocity change when projecting the post-impact separation.
-    tip.x = target.x + nx * radius + (tip.vx - target.vx + nx * bodyVelocityChange) * remaining;
-    tip.y = target.y + ny * radius + (tip.vy - target.vy + ny * bodyVelocityChange) * remaining;
+    if (fixedHead) {
+      const overlap = Math.max(0, radius - (endX * nx + endY * ny));
+      if (overlap > 0) {
+        const { vx, vy } = target;
+        target.x -= nx * overlap;
+        target.y -= ny * overlap;
+        boundActor(target);
+        target.nodes[0].x = target.x;
+        target.nodes[0].y = target.y;
+        target.knockbackX += vx - target.vx;
+        target.knockbackY += vy - target.vy;
+      }
+    } else {
+      const remaining = entry === null ? 0 : (1 - entry) * STEP;
+      // Include the body's queued velocity change when projecting the post-impact separation.
+      tip.x = target.x + nx * radius + (tip.vx - target.vx + nx * bodyVelocityChange) * remaining;
+      tip.y = target.y + ny * radius + (tip.vy - target.vy + ny * bodyVelocityChange) * remaining;
+    }
 
     const newHit = entry !== null && !attacker.hammerContact;
     attacker.hammerContact = true;
     if (!newHit || !inPlay) return 0;
-    const damageImpulse = (1 + HAMMER_RESTITUTION) * Math.max(0, closing - HAMMER_DAMAGE_SPEED) / tip.invMass;
+    const damageImpulse = (1 + HAMMER_RESTITUTION) * Math.max(0, closing - HAMMER_DAMAGE_SPEED) / (TIP_INVERSE_MASS * tipGuideScale);
     const damage = Math.min(target.hp, Math.floor(HAMMER_DAMAGE_PER_IMPULSE * damageImpulse));
     if (damage > 0) recordHit(attacker, target, nx, ny, closing, damage);
     return damage;
   }
 
-  function applyHammerBodyReaction(actor) {
-    const root = actor.nodes[0];
-    const next = actor.nodes[1];
-    const dx = next.x - root.x;
-    const dy = next.y - root.y;
-    // The stretch multiplier is an impulse times the step duration. Apply its reaction to the pinned root.
-    const pullSpeed = Math.min(HAMMER_MAX_PULL_ACCELERATION * STEP, -actor.stretch[0] * HAMMER_BODY_INVERSE_MASS / STEP);
-    const pull = pullSpeed / Math.max(1e-6, Math.hypot(dx, dy));
-    actor.vx += actor.knockbackX + dx * pull;
-    actor.vy += actor.knockbackY + dy * pull;
+  function applyHammerBodyReaction(actor, applyChainPull = true) {
+    if (applyChainPull) {
+      const [root, firstLink] = actor.nodes;
+      const dx = firstLink.x - root.x;
+      const dy = firstLink.y - root.y;
+      const maxPullAcceleration = actor.tip.invMass === 0 ? HAMMER_LOCKED_MAX_PULL_ACCELERATION : HAMMER_MAX_PULL_ACCELERATION;
+      const speedChange = Math.min(maxPullAcceleration * STEP,
+        -actor.stretch[0] * HAMMER_BODY_INVERSE_MASS / STEP);
+      const pull = speedChange / Math.max(1e-6, Math.hypot(dx, dy));
+      actor.vx += dx * pull;
+      actor.vy += dy * pull;
+    }
+    actor.vx += actor.knockbackX;
+    actor.vy += actor.knockbackY;
     actor.knockbackX = 0;
     actor.knockbackY = 0;
   }
@@ -5812,14 +5910,32 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   }
 
   function advanceRopes() {
+    const recoiling = player.hammerRecoiling;
     predictRope(player);
     predictRope(enemy);
     solveRope(player, enemy);
     solveRope(enemy, player);
+    const root = player.nodes[0];
+    if (player.x !== root.x || player.y !== root.y) {
+      player.x = root.x;
+      player.y = root.y;
+      separateActors(player, enemy);
+      syncRopeRoot(player);
+      syncRopeRoot(enemy);
+    }
+    if (recoiling) {
+      player.hammerRecoiling = player.nodes.some((point, index, nodes) => {
+        if (index === 0) return false;
+        const previous = nodes[index - 1];
+        return (point.x - previous.x) ** 2 + (point.y - previous.y) ** 2 > HAMMER_RECOIL_END_LENGTH_SQUARED;
+      });
+    }
+    return recoiling;
   }
 
   function step(input) {
     rememberPoses();
+    if (hammer) setHammerHeadLocked(input.holdHammerHead);
     const resolveContact = hammer ? resolveHammerContact : resolveTipContact;
     for (let i = 0; i < SUBSTEPS; i++) {
       clock += STEP;
@@ -5832,14 +5948,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       separateActors(player, enemy);
       if (input.aimPoint) aimAt(player, input.aimPoint.x / scale, input.aimPoint.y / scale);
       if (!hammer && i === 0 && input.press) requestStiffen(player);
-      advanceRopes();
+      const recoiling = advanceRopes();
       applyRopeResistance(player.nodes, enemy.nodes);
       repelShaft(player, enemy);
       repelShaft(enemy, player);
       const enemyDamage = resolveContact(player, enemy);
       const playerDamage = resolveContact(enemy, player);
       if (hammer) {
-        applyHammerBodyReaction(player);
+        applyHammerBodyReaction(player, !recoiling);
         applyHammerBodyReaction(enemy);
       } else {
         updateWoundTrail(player, enemy);
@@ -5855,6 +5971,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   function stepEndingEffects() {
     if (hammer) {
       rememberPoses();
+      setHammerHeadLocked(false);
       for (let i = 0; i < SUBSTEPS; i++) {
         moveActor(player, 0, 0);
         moveActor(enemy, 0, 0);
@@ -6051,7 +6168,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
 function simulateRopeDuel(dt,control){
  elapsed+=dt;
- const done=ropeDuel.step({...control,press:control.press||ropeStiffenRequested});
+ const done=ropeDuel.step({...control,press:control.press||ropeStiffenRequested,holdHammerHead:fireHeld.mouse});
  ropeStiffenRequested=false;
  ropeDuel.copyActors(p,enemy);
  updateEffects(dt);
@@ -7580,7 +7697,7 @@ const SETTINGS_KEY='near-field-settings';
 const SETTING_CHECKBOXES=['showField','showRange','showAimCircle','showActivationPreview','showActivationTrace','showHealthNumbers','showDamageNumbers','scaleCombatNumbersByWins','showPerformanceMonitor','holdToFire','continuousFire','compensateFovSensitivity','perspectiveAimMapping','obliqueAffineProjection','playerShotSound','implosionEnabled','bulletMirrorEnabled','dodgeEnabled','bulletPauseEnabled'];
 const PRESET_SLOTS=[1,2,3,4,5],INITIAL_PRESET_SLOT=2,DEFAULT_PRESET_SLOT=5;
 const dirtySettingNames=new Set();
-let activePresetSlot=INITIAL_PRESET_SLOT,presetSaveFailed=false,pendingPresetBackup=null;
+let activePresetSlot=INITIAL_PRESET_SLOT,presetSaveFailed=false;
 function validSettingValue(name,value){
  if(typeof value!=='number'||!Number.isFinite(value))return false;
  if(name==='initialSpinSign')return value===1||value===-1;
@@ -7607,7 +7724,7 @@ function readSavedSettings(){
  try{
   const saved=JSON.parse(localStorage.getItem(SETTINGS_KEY));
   const values=saved?.values;
-  return saved?.version===1&&values&&typeof values==='object'&&!Array.isArray(values)?saved:null;
+  return values&&typeof values==='object'&&!Array.isArray(values)?saved:null;
  }catch{return null;}
 }
 function readPresets(saved=readSavedSettings()){
@@ -7629,61 +7746,16 @@ function refreshPresetStatus(){
 }
 function restoreSettings(){
  const saved=readSavedSettings();
- let rewrite=false;
  if(saved){
-  if(!Object.hasOwn(saved.values,'hitScreenShakeStrength')&&saved.hitScreenShake===true)cfg.hitScreenShakeStrength=6;
-  const defaultsVersion=Number.isInteger(saved.gameplayDefaultsVersion)?saved.gameplayDefaultsVersion:0;
-  const resetParameters=defaultsVersion<GAMEPLAY_DEFAULTS_VERSION;
-  for(const name of SETTING_NAMES)if(Object.hasOwn(saved.values,name)){
-   if(name==='band'&&!Object.hasOwn(saved.values,'bandBase'))continue;
-   let value=saved.values[name];
-   if(PERSPECTIVE_SETTING_NAMES.includes(name)&&Number.isFinite(value)){
-    const input=$(name);
-    value=name==='perspectivePitch'&&value===50.5?DEFAULTS.perspectivePitch:Math.round(value);
-    value=clamp(value,Number(input.min),Number(input.max));
-    if(value!==saved.values[name])rewrite=true;
-   }
-   if(name==='actorAspect'&&Number.isFinite(value)&&Math.abs(value)<=100&&value%5===0)value=Math.sign(value)*Math.round(Math.abs(value)/10)*10;
+  for(const name of SETTING_NAMES){
+   const value=saved.values[name];
    if(validSettingValue(name,value))cfg[name]=value;
-   else if(MOUSE_SETTING_NAMES.includes(name))rewrite=true;
   }
-  if(!Object.hasOwn(saved.values,'knockbackScale')&&validSettingValue('knockbackScale',saved.values.baseKnockback/100))cfg.knockbackScale=saved.values.baseKnockback/100;
-  const presets=readPresets(saved);
-  if(resetParameters){
-   if(!samePresetValues(cfg,DEFAULTS))pendingPresetBackup=settingValues(PRESET_SETTING_NAMES);
-   for(const name of PRESET_SETTING_NAMES){cfg[name]=DEFAULTS[name];dirtySettingNames.add(name);}
-   rewrite=true;
-  }else if(saved.autoPresets===true){
-   activePresetSlot=PRESET_SLOTS.includes(saved.presetSlot)?saved.presetSlot:null;
-   Object.assign(cfg,presets[activePresetSlot-1]);
-  }else{
-   // In manual mode the dropdown could point to a preset that had never been loaded.
-   const initialValues=presets[INITIAL_PRESET_SLOT-1]??DEFAULTS;
-   if(samePresetValues(cfg,initialValues))activePresetSlot=INITIAL_PRESET_SLOT;
-   else activePresetSlot=PRESET_SLOTS.find(slot=>presets[slot-1]&&samePresetValues(cfg,presets[slot-1]))
-    ??PRESET_SLOTS.find(slot=>slot!==INITIAL_PRESET_SLOT&&!presets[slot-1])
-    ??PRESET_SLOTS.find(slot=>!presets[slot-1])??null;
-   rewrite=true;
-  }
+  activePresetSlot=PRESET_SLOTS.includes(saved.presetSlot)?saved.presetSlot:null;
+  if(activePresetSlot!==null)Object.assign(cfg,readPresets(saved)[activePresetSlot-1]);
   for(const name of ['sound','mobileAutoFire','phosphor',...SETTING_CHECKBOXES])if(typeof saved[name]==='boolean')cfg[name]=saved[name];
-  if(typeof saved.scaleCombatNumbersByWins!=='boolean'&&typeof saved.scaleDamageNumbersByWins==='boolean')cfg.scaleCombatNumbersByWins=saved.scaleDamageNumbersByWins;
-  if(typeof saved.bulletPauseEnabled!=='boolean'&&typeof saved.petrifyEnabled==='boolean')cfg.bulletPauseEnabled=saved.petrifyEnabled;
   if(VIEW_MODES.includes(saved.view))cfg.view=saved.view;
-  if(PERSPECTIVE_SETTING_NAMES.every(name=>!Object.hasOwn(saved.values,name))){
-   const {perspectiveHeight,perspectiveSetback,perspectivePitch,perspectiveFov}=DEFAULTS;
-   const [height,setback,pitch,fov]=saved.perspectivePitch==='low'?[380,446,40,64]
-    :saved.perspectivePitch==='high'?[449,208,65,82]:[perspectiveHeight,perspectiveSetback,perspectivePitch,perspectiveFov];
-   // The previous follow FOV scaled the ground before projection, like dollying.
-   const distanceScale=cfg.followFov/100;
-   cfg.perspectiveHeight=Math.round(height*distanceScale);
-   cfg.perspectiveSetback=Math.round(setback*distanceScale);
-   cfg.perspectivePitch=pitch;
-   cfg.perspectiveFov=fov;
-   rewrite=true;
-  }
-  const difficulty=saved.difficulty==='hard1'?'hard':saved.difficulty;
-  const mode=saved.mode==='hard1'?'hard':saved.mode;
-  if(difficulty!==saved.difficulty||mode!==saved.mode)rewrite=true;
+  const {difficulty,mode}=saved;
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
   ropeModeSelected=Object.hasOwn(WEAPON_MODE_SYMBOLS,mode);
   const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
@@ -7694,16 +7766,13 @@ function restoreSettings(){
   if(typeof shootingMode==='string'&&(Object.hasOwn(BOT_LEVELS,shootingMode)||shootingMode==='practice'||shootingMode==='practice-dodge'||shootingMode==='spectate')){
    $('mode').value=shootingMode;if(Object.hasOwn(BOT_LEVELS,shootingMode))cfg.difficulty=shootingMode;
   }
-  if(typeof saved.map==='string'&&!setMap(saved.map)){
-   setMap('open');rewrite=true;
-  }
+  if(typeof saved.map==='string')setMap(saved.map);
  }
  $('preset-slot').value=activePresetSlot===null?'':String(activePresetSlot);
  applySettingValues(SETTING_NAMES,cfg);
  updatePresetControls();
  for(const name of SETTING_CHECKBOXES)$(name).checked=cfg[name];
  $('map').value=mapId;syncDifficultyControl();
- if(rewrite)saveSettings();
 }
 function mergePresetChanges(presets,slot,values){
  if(slot===null||slot===DEFAULT_PRESET_SLOT)return;
@@ -7713,18 +7782,14 @@ function mergePresetChanges(presets,slot,values){
  presets[slot-1]=preset;
 }
 function writeSettings(presets,slot,values){
- if(pendingPresetBackup){
-  const backupSlot=PRESET_SLOTS.find(slot=>slot!==INITIAL_PRESET_SLOT&&!presets[slot-1]);
-  if(backupSlot!==undefined)presets[backupSlot-1]=pendingPresetBackup;
- }
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
- const saved={version:1,gameplayDefaultsVersion:GAMEPLAY_DEFAULTS_VERSION,values:savedValues,presets,presetSlot:slot,autoPresets:true,
+ const saved={values:savedValues,presets,presetSlot:slot,
   sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
   ropeWeapon:$('rope-weapon').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
  try{
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(saved));
-  pendingPresetBackup=null;dirtySettingNames.clear();return true;
+  dirtySettingNames.clear();return true;
  }catch{return false;}
 }
 function saveSettings(){
