@@ -1117,7 +1117,7 @@ function createImpactSamples(rate){
  return{noise,impulse,shot};
 }
 // One shared, stereo reverb. Its output remains upstream of the master mute.
-let impactAudio=null;
+let impactAudio=null,ropePierceAudio=null;
 const MAX_SOUND_VOICES=8,MAX_SECONDARY_SOUND_VOICES=6;
 function prepareImpactAudio(){
  if(impactAudio&&impactAudio.context===audioCtx)return impactAudio;
@@ -1140,6 +1140,47 @@ function prepareImpactAudio(){
  }catch(error){for(const node of nodes)try{node.disconnect();}catch{}impactAudio=null;throw error;}
 }
 
+function prepareRopePierceAudio(){
+ if(ropePierceAudio?.context===audioCtx)return;
+ const rate=24000,duration=.12,buffer=audioCtx.createBuffer(1,Math.round(rate*duration),rate);
+ const samples=buffer.getChannelData(0);
+ // Two upper-mid modes carry the metallic ring after the initial crack.
+ const modes=[
+  [1430,.016,.16],[2190,.011,.25],[3260,.036,.29],[4820,.026,.20],[6730,.004,.10]
+ ].map(([frequency,decay,level])=>{
+  const angle=TAU*frequency/rate,radius=Math.exp(-1/(rate*decay));
+  return{resonance:2*radius*Math.cos(angle),damping:radius*radius,drive:level*radius*Math.sin(angle),last:0,previous:0};
+ });
+ const lowResponse=1-Math.exp(-TAU*480/rate),midResponse=1-Math.exp(-TAU*2300/rate),highResponse=1-Math.exp(-TAU*6900/rate);
+ const strikeDecay=Math.exp(-1/(rate*.001)),crackDecay=Math.exp(-1/(rate*.0045));
+ let seed=127901,lowNoise=0,midNoise=0,highNoise=0,strikeEnvelope=1,crackEnvelope=1,peak=0;
+ for(let i=0;i<samples.length;i++){
+  seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+  const noise=seed/2147483648-1;
+  lowNoise+=lowResponse*(noise-lowNoise);
+  midNoise+=midResponse*(noise-midNoise);
+  highNoise+=highResponse*(noise-highNoise);
+  const strike=(highNoise-midNoise)*strikeEnvelope;
+  const crack=(midNoise-lowNoise)*(crackEnvelope-strikeEnvelope);
+  const excitation=(i===0?.75:0)+.42*strike+.26*crack;
+  let plate=0;
+  for(const mode of modes){
+   const value=mode.resonance*mode.last-mode.damping*mode.previous+mode.drive*excitation;
+   mode.previous=mode.last;mode.last=value;plate+=value;
+  }
+  const fadeIn=Math.min(1,i/(rate*.00035));
+  const fadeOut=Math.min(1,(samples.length-1-i)/(rate*.008));
+  const sample=(.84*plate+.65*strike+.72*crack)*fadeIn*fadeOut;
+  samples[i]=sample;peak=Math.max(peak,Math.abs(sample));
+  strikeEnvelope*=strikeDecay;crackEnvelope*=crackDecay;
+ }
+ if(peak>0){
+  const gain=.04/peak;
+  for(let i=0;i<samples.length;i++)samples[i]*=gain;
+ }
+ ropePierceAudio={context:audioCtx,buffer,voices:0};
+}
+
 // Warm up the device and effects in the menu. A real input can also open or
 // resume the context immediately while the effects are still being prepared.
 const audioPreparation={handle:null,kind:null,generation:0,requested:false};
@@ -1157,7 +1198,7 @@ function ensureAudioContext(){
   if(impactAudio)for(const node of impactAudio.nodes)try{node.disconnect();}catch{}
   try{audioMaster?.disconnect();}catch{}
   try{audioPeakLimiter?.disconnect();}catch{}
-  impactAudio=null;audioMaster=null;audioPeakLimiter=null;audioCtx=null;
+  impactAudio=null;ropePierceAudio=null;audioMaster=null;audioPeakLimiter=null;audioCtx=null;
  }
  if(!audioCtx){const Audio=window.AudioContext||window.webkitAudioContext;if(Audio)audioCtx=new Audio();}
  return audioCtx;
@@ -1178,7 +1219,8 @@ function prepareAudioDevice(){
   }catch(error){for(const node of [master,limiter])try{node.disconnect();}catch{}throw error;}
  }
  audioMaster.gain.value=cfg.sound?1:0;
- prepareImpactAudio();
+ if(isRopeMode())prepareRopePierceAudio();
+ else prepareImpactAudio();
 }
 function resumeExistingAudio(allowMuted=false){
  if((!cfg.sound&&!allowMuted)||!audioCtx)return;
@@ -1187,14 +1229,15 @@ function resumeExistingAudio(allowMuted=false){
  try{if(audioCtx.state==='suspended'||audioCtx.state==='interrupted')audioCtx.resume().catch(()=>{});}catch{}
 }
 function queueAudioPreparation(afterPaint=false){
- if(isRopeMode()||!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
+ if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
  if(!(window.AudioContext||window.webkitAudioContext))return;
- if(impactAudio?.context===audioCtx&&audioCtx&&(!audioPreparation.requested||audioCtx.state==='running'))return;
+ const prepared=isRopeMode()?ropePierceAudio:impactAudio;
+ if(prepared?.context===audioCtx&&audioCtx&&(!audioPreparation.requested||audioCtx.state==='running'))return;
  const generation=audioPreparation.generation;
  const prepare=()=>{
   if(generation!==audioPreparation.generation)return;
   audioPreparation.handle=null;audioPreparation.kind=null;
-  if(isRopeMode()||!cfg.sound||document.hidden)return;
+  if(!cfg.sound||document.hidden)return;
   try{prepareAudioDevice();if(audioPreparation.requested)resumeExistingAudio();}catch{}
  };
  if(afterPaint){
@@ -1215,12 +1258,12 @@ function queueAudioPreparation(afterPaint=false){
  }
 }
 function deferAudioUnlock(){
- if(isRopeMode()||!cfg.sound)return;
+ if(!cfg.sound)return;
  audioPreparation.requested=true;
  cancelAudioPreparation();queueAudioPreparation(true);
 }
 function unlockAudio(allowMuted=false){
- if(isRopeMode()||(!cfg.sound&&!allowMuted)||document.hidden)return;
+ if((!cfg.sound&&!allowMuted)||document.hidden)return;
  try{if(ensureAudioContext())resumeExistingAudio(allowMuted);}catch{}
  if(cfg.sound){audioPreparation.requested=true;queueAudioPreparation(true);}
 }
@@ -1238,6 +1281,20 @@ function impactSoundPan(kind,point){
  const zoom=perspectiveView()?currentPerspectiveProjection().xScale/DEFAULT_PERSPECTIVE_SCALE:followViewZoom();
  const screenOffset=(co*(point.x-p.x)+si*(point.y-p.y))*zoom;
  return clamp(screenOffset*1.4/VIEW_W,-.8,.8);
+}
+function playRopePierceSound(closingSpeed){
+ const sample=ropePierceAudio;
+ if(!cfg.sound||document.hidden||audioCtx?.state!=='running'||sample?.context!==audioCtx||sample.voices>=2)return;
+ let source,volume;
+ try{
+  source=audioCtx.createBufferSource();source.buffer=sample.buffer;
+  volume=audioCtx.createGain();
+  const speedRatio=clamp((closingSpeed-100)/(700-100),0,1);
+  volume.gain.value=.6+.6*speedRatio;
+  source.connect(volume);volume.connect(audioMaster);
+  source.onended=()=>{sample.voices--;source.disconnect();volume.disconnect();};
+  source.start();sample.voices++;audioPlayed++;
+ }catch{source?.disconnect();volume?.disconnect();}
 }
 function playShotSound(actor){
  const space=impactAudio;
@@ -1711,7 +1768,7 @@ function reset(run=false){
  hitProjectiles.length=0;
  clearFireInput();keys.clear();spawnEnemy();constrainActor(p);
  if(isRopeMode()){
-  ropeDuel??=createRopeDuel(STEP,emitRopeFragments,addWoundDust);
+  ropeDuel??=createRopeDuel(STEP,emitRopeHitEffects,addWoundDust);
   ropeDuel.reset();ropeDuel.copyActors(p,enemy);
  }
  if(!spectating&&!headingView()&&aimSource==='mouse'&&!pointerWasLocked&&lastMousePosition.clientX!==null){
@@ -3033,8 +3090,10 @@ function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage
   flashVx:contact.vx??inheritedVx,flashVy:contact.vy??inheritedVy,particles,mist,dust});
  visualEffectsChanged=true;
 }
-function emitRopeFragments(contact,vx,vy,team,strength,offset){
+function emitRopeHitEffects(contact,vx,vy,team,closingSpeed,offset){
+ const strength=clamp(closingSpeed/DEFAULTS.launchSpeed,.08,1.5);
  impactEffect(contact,strength,vx,vy,0,0,team,offset,true);
+ playRopePierceSound(closingSpeed);
 }
 function interceptEffect(x,y){effects.push({kind:'intercept',x,y,age:0,life:.18});capEffectCount();}
 // Chunky quadrilateral, pentagonal and hexagonal patches, clipped to the body.
@@ -4866,6 +4925,10 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const STIFFENED_TENSION_STIFFNESS = 49000;
   const REST_BEND_STIFFNESS = .08;
   const STIFFENED_BEND_STIFFNESS = .3;
+  const ROPE_LIGHT_LEVELS = 64;
+  const SHAFT_LIGHT_GAIN = 40;
+  const ROPE_WHITE_LIMIT = .75;
+  const TIP_SPEED_SQUARED_REFERENCE = 420 ** 2;
   const ROPE_DRAG = Math.exp(-4.2 * STEP);
   const FAN_HALF_ANGLE = Math.PI / 4;
   const MAX_TURN_ACCELERATION = 3120;
@@ -4877,7 +4940,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const SHAFT_BODY_RADIUS = BODY_RADIUS + 1;
   const TIP_LENGTH = 12;
   const TIP_HALF_WIDTH = 3;
-  const MAX_TIP_DEPTH = 9;
+  const TIP_NOTCH_DISTANCE = TIP_LENGTH - 4;
+  const MAX_TIP_DEPTH = 10;
   const TIP_LODGING_DEPTH = 2;
   const TIP_RELEASE_GAP = 3;
   const TIP_FIRST_ALIGNMENT = .42;
@@ -4895,6 +4959,22 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   const cross = (ax, ay, bx, by) => ax * by - ay * bx;
   function angleBetween(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
 
+  const ropeLightPalettes = new Map();
+  function ropeLightPalette(color) {
+    let palette = ropeLightPalettes.get(color);
+    if (palette) return palette;
+    const rgb = parseInt(color.slice(1), 16);
+    const red = rgb >> 16;
+    const green = (rgb >> 8) & 255;
+    const blue = rgb & 255;
+    palette = Array.from({ length: ROPE_LIGHT_LEVELS + 1 }, (_, level) => {
+      const amount = level / ROPE_LIGHT_LEVELS;
+      return `rgb(${Math.round(mix(red, 255, amount))},${Math.round(mix(green, 255, amount))},${Math.round(mix(blue, 255, amount))})`;
+    });
+    ropeLightPalettes.set(color, palette);
+    return palette;
+  }
+
   function makeActor(x, y, angle, team) {
     const nodes = Array.from({ length: LINKS + 1 }, (_, index) => {
       const length = LINK_REST * index;
@@ -4904,6 +4984,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     });
     return { x, y, px: x, py: y, vx: 0, vy: 0, angle, team, hp: MAX_HEALTH, nodes, tip: nodes.at(-1),
       stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
+      shaftCompression: new Float64Array(LINKS), frameShaftCompression: new Float64Array(LINKS),
       stiffenTime: 0, recovery: 0, tipContact: null, woundTrail: null };
   }
 
@@ -4926,6 +5007,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     for (const actor of [player, enemy]) {
       actor.frameX = actor.x;
       actor.frameY = actor.y;
+      actor.frameShaftCompression.set(actor.shaftCompression);
+      actor.frameTipSpeedSquared = actor.tip.vx ** 2 + actor.tip.vy ** 2;
       for (const node of actor.nodes) {
         node.frameX = node.x;
         node.frameY = node.y;
@@ -5038,16 +5121,19 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function solveRope(actor, target) {
-    const { nodes, stretch, shaftContacts } = actor;
+    const { nodes, stretch, shaftContacts, shaftCompression } = actor;
     const rigidity = Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
     const tensionStiffness = mix(REST_TENSION_STIFFNESS, STIFFENED_TENSION_STIFFNESS, rigidity);
     const compliance = 1 / (tensionStiffness * STEP * STEP);
     const minLength = mix(LINK_MIN, LINK_REST, rigidity);
     const compressionResponse = mix(1 / 3, 1, rigidity);
+    const compressionEnergyScale = .5 * compressionResponse;
     const midpointStiffness = STIFFENED_BEND_STIFFNESS * rigidity;
     const bendingStiffness = REST_BEND_STIFFNESS * (1 - rigidity);
+    const passes = 9;
     shaftContacts.fill(null);
-    for (let pass = 0; pass < 9; pass++) {
+    shaftCompression.fill(0);
+    for (let pass = 0; pass < passes; pass++) {
       for (let j = 0; j < LINKS; j++) {
         const i = pass % 2 === 0 ? j : LINKS - 1 - j;
         const a = nodes[i];
@@ -5055,13 +5141,16 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const length = Math.hypot(dx, dy);
+        const shortenedBy = LINK_REST - length;
+        if (shortenedBy > shaftCompression[i]) shaftCompression[i] = shortenedBy;
+        const compressedBy = Math.max(0, minLength - length);
         if (length < 1e-6) continue;
         const inverseMass = a.invMass + b.invMass;
         // Per-step accumulated tension gives the rope elastic stretch without resisting slack.
         const old = stretch[i];
         const tension = Math.min(0, old - (length - LINK_REST + compliance * old) / (inverseMass + compliance));
         stretch[i] = tension;
-        const compression = Math.max(0, minLength - length) * compressionResponse / inverseMass;
+        const compression = compressedBy * compressionResponse / inverseMass;
         const correction = (tension - old + compression) / length;
         a.x -= dx * correction * a.invMass;
         a.y -= dy * correction * a.invMass;
@@ -5080,6 +5169,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       const point = nodes[i];
       point.vx = (point.x - point.px) / STEP;
       point.vy = (point.y - point.py) / STEP;
+      const peakCompression = shaftCompression[i - 1];
+      shaftCompression[i - 1] = compressionEnergyScale * peakCompression * peakCompression;
     }
   }
 
@@ -5405,7 +5496,8 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     if (effortImpulse === 0) return 0;
     const pressure = effortImpulse / STEP;
     contact.grip = Math.max(contact.grip, pressure / (pressure + 3500));
-    return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * depthRatio, -normalSpeed);
+    const damageDepthWeight = (depth + 5) / 15;
+    return accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse * damageDepthWeight, -normalSpeed);
   }
 
   function accumulateContactDamage(contact, attacker, target, nx, ny, effortImpulse, closing) {
@@ -5419,8 +5511,7 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
       onPierce({
         x: (target.x + nx * BODY_RADIUS) * scale, y: (target.y + ny * BODY_RADIUS) * scale,
         nx, ny, vx: attacker.tip.vx * scale, vy: attacker.tip.vy * scale
-      }, target.vx * scale, target.vy * scale, target.team,
-      clamp(closing * scale / DEFAULTS.launchSpeed, .08, 1.5), stepOffset);
+      }, target.vx * scale, target.vy * scale, target.team, closing * scale, stepOffset);
     }
     if (!contact.mark || clock - contact.mark.at >= HIT_MARK_TIME) {
       contact.mark = { x: 0, y: 0, team: target.team, damage: 0, at: clock };
@@ -5525,13 +5616,15 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function drawRope(actor) {
-    const { nodes, tip, color } = actor;
+    const { nodes, tip } = actor;
     const neck = nodes[LINKS - 1];
     const dx = tip.x - neck.x;
     const dy = tip.y - neck.y;
     const angle = Math.atan2(dy, dx);
-    const baseX = tip.x - TIP_LENGTH * Math.cos(angle);
-    const baseY = tip.y - TIP_LENGTH * Math.sin(angle);
+    const baseX = tip.x - TIP_NOTCH_DISTANCE * Math.cos(angle);
+    const baseY = tip.y - TIP_NOTCH_DISTANCE * Math.sin(angle);
+    const endsPastNeck = dx * dx + dy * dy > TIP_NOTCH_DISTANCE ** 2;
+    const lastControl = endsPastNeck ? LINKS - 1 : LINKS - 2;
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, W, H);
@@ -5539,32 +5632,65 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
     ctx.arc(actor.x, actor.y, BODY_RADIUS, 0, Math.PI * 2);
     ctx.clip('evenodd');
 
-    ctx.beginPath();
-    ctx.moveTo(nodes[0].x, nodes[0].y);
-    for (let i = 1; i < LINKS - 1; i++) {
-      const point = nodes[i];
-      const next = nodes[i + 1];
-      ctx.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
-    }
-    if (dx * dx + dy * dy > TIP_LENGTH ** 2) ctx.quadraticCurveTo(neck.x, neck.y, baseX, baseY);
-    else ctx.lineTo(baseX, baseY);
+    let startX = nodes[0].x;
+    let startY = nodes[0].y;
+    let color = nodes[0].shaftColor;
+    let hasSolidRun = false;
     ctx.lineWidth = 2.1;
     ctx.strokeStyle = color;
     ctx.globalAlpha *= .72;
-    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    for (let i = 1; i <= lastControl; i++) {
+      const point = nodes[i];
+      const next = nodes[i + 1];
+      const endX = i === LINKS - 1 ? baseX : (point.x + next.x) / 2;
+      const endY = i === LINKS - 1 ? baseY : (point.y + next.y) / 2;
+      if (point.shaftColor === color) {
+        ctx.quadraticCurveTo(point.x, point.y, endX, endY);
+        hasSolidRun = true;
+      } else {
+        if (hasSolidRun) ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(point.x, point.y, endX, endY);
+        if (startX !== endX || startY !== endY) {
+          const gradient = ctx.createLinearGradient(startX, startY, endX, endY);
+          gradient.addColorStop(0, color);
+          gradient.addColorStop(1, point.shaftColor);
+          ctx.strokeStyle = gradient;
+        } else {
+          ctx.strokeStyle = point.shaftColor;
+        }
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(endX, endY);
+        color = point.shaftColor;
+        ctx.strokeStyle = color;
+        hasSolidRun = false;
+      }
+      startX = endX;
+      startY = endY;
+    }
+    if (!endsPastNeck) {
+      ctx.lineTo(baseX, baseY);
+      hasSolidRun = true;
+    }
+    if (hasSolidRun) ctx.stroke();
     ctx.restore();
     drawTip(actor, angle);
   }
 
   function drawTip(actor, angle) {
-    const { tip, color } = actor;
+    const { tip, tipColor } = actor;
     ctx.save();
     ctx.translate(tip.x, tip.y);
     ctx.rotate(angle);
-    ctx.fillStyle = actor.stiffenTime > 0 ? '#f0f3e8' : color;
+    ctx.fillStyle = tipColor;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(-TIP_LENGTH, TIP_HALF_WIDTH);
+    ctx.lineTo(-TIP_NOTCH_DISTANCE, 0);
     ctx.lineTo(-TIP_LENGTH, -TIP_HALF_WIDTH);
     ctx.closePath();
     ctx.fill();
@@ -5596,12 +5722,22 @@ function createRopeDuel(worldStep,onPierce,onWoundDust){
   }
 
   function visiblePose(actor, alpha) {
-    const nodes = actor.nodes.map(point => ({
-      x: mix(point.frameX, point.x, alpha), y: mix(point.frameY, point.y, alpha)
-    }));
+    const color = actor.team === 0 ? C.player : C.enemy;
+    const lightPalette = ropeLightPalette(color);
+    const nodes = actor.nodes.map((point, i) => {
+      const compression = i < LINKS ? mix(actor.frameShaftCompression[i], actor.shaftCompression[i], alpha) : 0;
+      const light = ROPE_WHITE_LIMIT * clamp(compression * SHAFT_LIGHT_GAIN, 0, 1);
+      return {
+        x: mix(point.frameX, point.x, alpha), y: mix(point.frameY, point.y, alpha),
+        shaftColor: lightPalette[Math.round(light * ROPE_LIGHT_LEVELS)]
+      };
+    });
+    const tipSpeedSquared = mix(actor.frameTipSpeedSquared, actor.tip.vx ** 2 + actor.tip.vy ** 2, alpha);
+    const tipLight = ROPE_WHITE_LIMIT * clamp(tipSpeedSquared / TIP_SPEED_SQUARED_REFERENCE, 0, 1);
     return {
       x: nodes[0].x, y: nodes[0].y, nodes, tip: nodes[LINKS],
-      color: actor.team === 0 ? C.player : C.enemy, stiffenTime: actor.stiffenTime
+      color,
+      tipColor: lightPalette[Math.round(tipLight * ROPE_LIGHT_LEVELS)]
     };
   }
 
@@ -7131,6 +7267,7 @@ $('mode').addEventListener('change',e=>applyMatchMode(e.currentTarget));
 $('rope-mode').addEventListener('click',e=>{
  ropeModeSelected=!ropeModeSelected;
  applyMatchMode(e.currentTarget);
+ if(e.isTrusted&&isRopeMode())unlockAudio();
  if(e.detail)e.currentTarget.blur();
 });
 $('map').addEventListener('change',()=>{
