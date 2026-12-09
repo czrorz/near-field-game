@@ -776,10 +776,11 @@ const ACTOR={get radius(){return cfg.actorRadius;},get health(){return cfg.maxHe
 const IMPACT={decay:.16,maxSpeed:600};
 const DODGE_IMPULSE=500,DODGE_GUARD_HOLD=.2,DODGE_GUARD_TIME=.5,DODGE_MAX_REDUCTION=.8;
 const WEAPON={get count(){return cfg.burstCount;},get interval(){return 1/cfg.fireRate;},get reload(){return cfg.reloadTime;}};
-const keys=new Set(),mouse={x:850,y:375,down:false};
+const keys=new Set(),mouse={x:850,y:375,down:false,rightDown:false};
 const lastMousePosition={clientX:null,clientY:null};
 const touch={move:null,aim:null,target:null};
-const fireEvents=[],fireHeld={mouse:false,touch:false,pad:false};
+const fireEvents=[],fireHeld={mouse:false,touch:false,pad:false,anchorHammerBody:false};
+let hammerRetractRequested=false;
 let padFireDown=false;
 let inputMode='mouse',moveSource='keyboard',aimSource='mouse',gamepadIndex=null,padPrev=[],rightPrev={x:0,y:0,m:0},rightAnchor={x:0,y:0,m:0},seed=3947;
 let implosionRequested=false,bulletMirrorRequested=false,dodgeRequested=false,bulletPauseRequested=false;
@@ -1872,9 +1873,9 @@ function sampleFireInput(input,time){
 }
 function clearFireInput(){
  implosionRequested=bulletMirrorRequested=dodgeRequested=bulletPauseRequested=false;
- ropeStiffenRequested=false;
- mouseLook.x=mouseLook.y=mouseTakeover.x=mouseTakeover.y=0;mouse.down=false;
- fireEvents.length=0;fireHeld.mouse=fireHeld.touch=fireHeld.pad=padFireDown=false;
+ ropeStiffenRequested=hammerRetractRequested=false;
+ mouseLook.x=mouseLook.y=mouseTakeover.x=mouseTakeover.y=0;mouse.down=mouse.rightDown=false;
+ fireEvents.length=0;fireHeld.mouse=fireHeld.touch=fireHeld.pad=fireHeld.anchorHammerBody=padFireDown=false;
  clearTouchMove();touch.aim=null;touch.target=null;
  if(p){p.triggerHeld=false;p.triggerBlocked=!isSpectatorMode();p.fireBuffered=false;}
 }
@@ -4977,7 +4978,6 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const LINKS = 10;
   const LINK_REST = 18;
   const ROPE_REST_LENGTH = LINKS * LINK_REST;
-  const LINK_MIN = LINK_REST * .68;
   const REST_TENSION_STIFFNESS = 20000;
   const STIFFENED_TENSION_STIFFNESS = 49000;
   const REST_BEND_STIFFNESS = .08;
@@ -5006,13 +5006,17 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const TIP_INVERSE_MASS = .65;
   const HAMMER_MASS_RATIO = 1.5;
   const HAMMER_BEND_STIFFNESS = 0;
+  const HAMMER_RETRACTED_LINK_REST = LINK_REST * .5;
+  const HAMMER_RETRACT_TIME = .15;
+  const HAMMER_REEL_STEP = (LINK_REST - HAMMER_RETRACTED_LINK_REST) * STEP / HAMMER_RETRACT_TIME;
+  const HAMMER_RETRACT_COOLDOWN = 1;
   const HAMMER_MAX_DRAW_LENGTH = ROPE_REST_LENGTH * 1.5;
   const HAMMER_MAX_PULL_ACCELERATION = 2000;
   const HAMMER_LOCKED_MAX_PULL_ACCELERATION = 1800;
-  const HAMMER_RECOIL_END_LENGTH_SQUARED = (LINK_REST + .6) ** 2;
   const HAMMER_RADIUS = 6;
   const HAMMER_CONTACT_RADIUS = BODY_RADIUS + HAMMER_RADIUS;
   const HAMMER_RESTITUTION = .35;
+  const HAMMER_RING_RESTITUTION = 1;
   const HAMMER_DAMAGE_SPEED = 55;
   const HAMMER_DAMAGE_PER_IMPULSE = 1.5;
   const HAMMER_DUST_DAMAGE_PER_PARTICLE = 50;
@@ -5052,7 +5056,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   }
 
   function makeActor(x, y, angle, team, fixed = false) {
-    const body = { x, y, px: x, py: y, vx: 0, vy: 0, angle, team, hp: MAX_HEALTH, knockbackX: 0, knockbackY: 0 };
+    const body = { x, y, px: x, py: y, vx: 0, vy: 0, angle, team, hp: MAX_HEALTH,
+      bodyAnchored: false, knockbackX: 0, knockbackY: 0 };
     if (fixed) return body;
     const tipInverseMass = TIP_INVERSE_MASS * tipGuideScale;
     const nodes = Array.from({ length: LINKS + 1 }, (_, index) => {
@@ -5061,7 +5066,9 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       const py = y + Math.sin(angle) * length;
       return { x: px, y: py, px, py, vx: 0, vy: 0, invMass: index === 0 ? 0 : index === LINKS ? tipInverseMass : 1.8 };
     });
-    return { ...body, nodes, tip: nodes.at(-1),
+    const tip = nodes.at(-1);
+    tip.ringImpactSpeed = 0;
+    return { ...body, nodes, tip, linkRest: LINK_REST,
       stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
       shaftCompression: hammer ? null : new Float64Array(LINKS),
       frameShaftCompression: hammer ? null : new Float64Array(LINKS),
@@ -5081,6 +5088,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   let botEvadeSide;
   let botHammerSwing;
   let clock = 0;
+  let hammerRetractReadyAt = 0;
+  let hammerRetractUntil = 0;
   let stepOffset = 0;
   let hammerDustClock = 0;
   let nextHammerDustAt = 0;
@@ -5107,6 +5116,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     player = makeActor(W / 2 - spawnOffset, H / 2, 0, 0);
     enemy = makeActor(W / 2 + enemySpawnOffset, H / 2, Math.PI, 1, fixedTarget);
     clock = 0;
+    hammerRetractReadyAt = 0;
+    hammerRetractUntil = 0;
     setDifficulty(difficulty);
     hitMarks.length = 0;
     hammerDustTrails.length = 0;
@@ -5135,9 +5146,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   }
 
   function moveActor(actor, dx, dy) {
-    const length = Math.max(1, Math.hypot(dx, dy));
     actor.px = actor.x;
     actor.py = actor.y;
+    if (actor.bodyAnchored) {
+      actor.vx = 0;
+      actor.vy = 0;
+      return;
+    }
+    const length = Math.max(1, Math.hypot(dx, dy));
     actor.vx += (MOVE_SPEED * dx / length - actor.vx) * MOVE_RESPONSE;
     actor.vy += (MOVE_SPEED * dy / length - actor.vy) * MOVE_RESPONSE;
     actor.x += actor.vx * STEP;
@@ -5149,10 +5165,38 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const dy = point.y - H / 2;
     const limit = ringRadius - padding;
     const distanceSquared = dx * dx + dy * dy;
-    if (distanceSquared <= limit * limit) return;
+    if (distanceSquared <= limit * limit) return false;
     const ratio = limit / Math.sqrt(distanceSquared);
     point.x = W / 2 + dx * ratio;
     point.y = H / 2 + dy * ratio;
+    return true;
+  }
+
+  function constrainHammerHeadToRing(tip, useVelocity = false) {
+    const { x, y } = tip;
+    if (!clampToRing(tip, HAMMER_RADIUS)) return;
+    const radius = ringRadius - HAMMER_RADIUS;
+    const nx = (tip.x - W / 2) / radius;
+    const ny = (tip.y - H / 2) / radius;
+    const vx = useVelocity ? tip.vx : (x - tip.px) / STEP;
+    const vy = useVelocity ? tip.vy : (y - tip.py) / STEP;
+    tip.ringImpactSpeed = Math.max(tip.ringImpactSpeed, vx * nx + vy * ny);
+  }
+
+  function applyHammerRingBounce(tip) {
+    const impactSpeed = tip.ringImpactSpeed;
+    tip.ringImpactSpeed = 0;
+    if (impactSpeed <= 0 || tip.invMass === 0) return;
+    const radius = ringRadius - HAMMER_RADIUS;
+    const dx = tip.x - W / 2;
+    const dy = tip.y - H / 2;
+    if (dx * dx + dy * dy < (radius - 1e-6) ** 2) return;
+    const nx = dx / radius;
+    const ny = dy / radius;
+    const normalSpeed = tip.vx * nx + tip.vy * ny;
+    const correction = Math.max(0, normalSpeed + HAMMER_RING_RESTITUTION * impactSpeed);
+    tip.vx -= nx * correction;
+    tip.vy -= ny * correction;
   }
 
   function clampBodyPosition(body) {
@@ -5177,17 +5221,16 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const distance = Math.hypot(dx, dy);
     if (distance < 2 * BODY_RADIUS) {
       const overlap = 2 * BODY_RADIUS - distance;
-      const push = fixedTarget ? overlap : overlap / 2;
       const nx = distance > 0 ? dx / distance : 1;
       const ny = distance > 0 ? dy / distance : 0;
-      a.x -= push * nx;
-      a.y -= push * ny;
-      if (!fixedTarget) {
-        b.x += push * nx;
-        b.y += push * ny;
-      }
+      const aPush = a.bodyAnchored ? 0 : fixedTarget ? overlap : overlap / 2;
+      const bPush = fixedTarget ? 0 : overlap - aPush;
+      a.x -= aPush * nx;
+      a.y -= aPush * ny;
+      b.x += bPush * nx;
+      b.y += bPush * ny;
     }
-    boundActor(a);
+    if (!a.bodyAnchored) boundActor(a);
     if (!fixedTarget) boundActor(b);
   }
 
@@ -5211,6 +5254,18 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     tip.py = tip.y;
     tip.vx = 0;
     tip.vy = 0;
+  }
+
+  function updateHammerChainLength(retracting) {
+    player.linkRest = retracting
+      ? Math.max(HAMMER_RETRACTED_LINK_REST, player.linkRest - HAMMER_REEL_STEP)
+      : Math.min(LINK_REST, player.linkRest + HAMMER_REEL_STEP);
+  }
+
+  function requestHammerRetract() {
+    if (clock + 1e-8 < hammerRetractReadyAt) return;
+    hammerRetractUntil = clock + HAMMER_RETRACT_TIME;
+    hammerRetractReadyAt = hammerRetractUntil + HAMMER_RETRACT_COOLDOWN;
   }
 
   function tipWillReach(tip, target, horizon, radius, minClosingSpeed) {
@@ -5352,6 +5407,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
   function predictRope(actor) {
     const { nodes, angle } = actor;
+    // Apply the wall response once, after the previous substep's contact corrections.
+    if (hammer && ringRadius) applyHammerRingBounce(actor.tip);
     const movingNodeEnd = actor.tip.invMass === 0 ? LINKS : nodes.length;
     const ux = Math.cos(angle);
     const uy = Math.sin(angle);
@@ -5383,7 +5440,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     }
   }
 
-  function limitHammerDrawLength(nodes) {
+  function limitHammerDrawLength(nodes, bodyInverseMass) {
     let length = 0;
     let previousX = 0;
     let previousY = 0;
@@ -5400,38 +5457,47 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       previousX = directionX;
       previousY = directionY;
     }
-    const excess = length - HAMMER_MAX_DRAW_LENGTH;
+    if (length <= HAMMER_MAX_DRAW_LENGTH) return;
+    let maxLength = HAMMER_MAX_DRAW_LENGTH;
+    if (bodyInverseMass === 0) {
+      // Neither end can move, so the distance between the anchors is a lower bound.
+      const root = nodes[0];
+      const tip = nodes[LINKS];
+      maxLength = Math.max(maxLength, Math.hypot(tip.x - root.x, tip.y - root.y));
+    }
+    const excess = length - maxLength;
     if (excess <= 0) return;
     chainLengthGradient[2 * LINKS] = previousX;
     chainLengthGradient[2 * LINKS + 1] = previousY;
 
-    // The limit can move the body even though the spring solver treats its anchor as fixed.
+    // The length limit can move the body when the player has not anchored it.
     let inverseMass = 0;
     for (let i = 0; i < nodes.length; i++) {
       const gx = chainLengthGradient[2 * i];
       const gy = chainLengthGradient[2 * i + 1];
-      const weight = i === 0 ? HAMMER_BODY_INVERSE_MASS : nodes[i].invMass;
+      const weight = i === 0 ? bodyInverseMass : nodes[i].invMass;
       inverseMass += weight * (gx * gx + gy * gy);
     }
     if (inverseMass < 1e-6) return;
     const correction = excess / inverseMass;
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      const distance = (i === 0 ? HAMMER_BODY_INVERSE_MASS : node.invMass) * correction;
+      const distance = (i === 0 ? bodyInverseMass : node.invMass) * correction;
       node.x -= chainLengthGradient[2 * i] * distance;
       node.y -= chainLengthGradient[2 * i + 1] * distance;
     }
   }
 
   function solveRope(actor, target) {
-    const { nodes, stretch, shaftContacts, shaftCompression } = actor;
+    const { nodes, stretch, shaftContacts, shaftCompression, linkRest } = actor;
     const locked = actor.tip.invMass === 0;
-    const recoilInverseMass = actor.hammerRecoiling ? HAMMER_BODY_INVERSE_MASS : 0;
+    const solvesBodyTension = !actor.bodyAnchored && (actor.hammerRecoiling || linkRest < LINK_REST);
+    const rootTensionInverseMass = solvesBodyTension ? HAMMER_BODY_INVERSE_MASS : 0;
     const movingNodeEnd = locked ? LINKS : nodes.length;
     const rigidity = hammer ? 0 : Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
     const tensionStiffness = mix(REST_TENSION_STIFFNESS, STIFFENED_TENSION_STIFFNESS, rigidity);
     const compliance = 1 / (tensionStiffness * STEP * STEP);
-    const minLength = mix(LINK_MIN, LINK_REST, rigidity);
+    const minLength = mix(linkRest * .68, linkRest, rigidity);
     const compressionResponse = mix(1 / 3, 1, rigidity);
     const compressionEnergyScale = .5 * compressionResponse;
     const midpointStiffness = STIFFENED_BEND_STIFFNESS * rigidity;
@@ -5454,10 +5520,10 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         const compressedBy = Math.max(0, minLength - length);
         if (length < 1e-6) continue;
         const inverseMass = a.invMass + b.invMass;
-        const bodyInverseMass = i === 0 ? recoilInverseMass : 0;
+        const bodyInverseMass = i === 0 ? rootTensionInverseMass : 0;
         // Per-step accumulated tension gives the rope elastic stretch without resisting slack.
         const old = stretch[i];
-        const tension = Math.min(0, old - (length - LINK_REST + compliance * old) / (inverseMass + bodyInverseMass + compliance));
+        const tension = Math.min(0, old - (length - linkRest + compliance * old) / (inverseMass + bodyInverseMass + compliance));
         stretch[i] = tension;
         const compression = compressedBy * compressionResponse / inverseMass;
         const inverseLength = 1 / length;
@@ -5472,12 +5538,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       }
       if (midpointStiffness || bendingStiffness) straightenShaft(nodes, midpointStiffness, bendingStiffness);
       constrainShaft(actor, target);
-      if (locked && pass >= passes - 3) limitHammerDrawLength(nodes);
-      if (locked || recoilInverseMass) clampBodyPosition(nodes[0]);
+      if (locked && pass >= passes - 3) limitHammerDrawLength(nodes, actor.bodyAnchored ? 0 : HAMMER_BODY_INVERSE_MASS);
+      if (!actor.bodyAnchored && (locked || solvesBodyTension)) clampBodyPosition(nodes[0]);
       for (let i = 1; i < movingNodeEnd; i++) {
         const point = nodes[i];
-        if (ringRadius) clampToRing(point, hammer && i === LINKS ? HAMMER_RADIUS : 1);
-        else {
+        if (ringRadius) {
+          if (hammer && i === LINKS) constrainHammerHeadToRing(point);
+          else clampToRing(point, 1);
+        } else {
           point.x = clamp(point.x, EDGE, W - EDGE);
           point.y = clamp(point.y, EDGE, H - EDGE);
         }
@@ -5492,6 +5560,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         shaftCompression[i - 1] = compressionEnergyScale * peakCompression * peakCompression;
       }
     }
+    return solvesBodyTension;
   }
 
   function straightenShaft(nodes, midpointStiffness, bendingStiffness) {
@@ -5826,7 +5895,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   function resolveHammerContact(attacker, target, inPlay = true) {
     const { tip } = attacker;
     const fixedHead = tip.invMass === 0;
-    if (fixedHead && fixedTarget) return 0;
+    const bodyInverseMass = inPlay && !fixedTarget && !target.bodyAnchored ? HAMMER_BODY_INVERSE_MASS : 0;
+    if (fixedHead && bodyInverseMass === 0) return 0;
     const radius = HAMMER_CONTACT_RADIUS;
     const startX = tip.px - target.px;
     const startY = tip.py - target.py;
@@ -5844,7 +5914,6 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const nx = distance > 1e-6 ? offsetX / distance : 1;
     const ny = distance > 1e-6 ? offsetY / distance : 0;
     const closing = Math.max(0, -((tip.vx - target.vx) * nx + (tip.vy - target.vy) * ny));
-    const bodyInverseMass = inPlay && !fixedTarget ? HAMMER_BODY_INVERSE_MASS : 0;
     const collisionImpulse = (1 + HAMMER_RESTITUTION) * closing / (tip.invMass + bodyInverseMass);
     const tipVelocityChange = collisionImpulse * tip.invMass;
     const bodyVelocityChange = collisionImpulse * bodyInverseMass;
@@ -5869,7 +5938,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       // Include the body's queued velocity change when projecting the post-impact separation.
       tip.x = target.x + nx * radius + (tip.vx - target.vx + nx * bodyVelocityChange) * remaining;
       tip.y = target.y + ny * radius + (tip.vy - target.vy + ny * bodyVelocityChange) * remaining;
-      if (ringRadius) clampToRing(tip, HAMMER_RADIUS);
+      if (ringRadius) constrainHammerHeadToRing(tip, true);
     }
 
     const newHit = entry !== null && !attacker.hammerContact;
@@ -5882,7 +5951,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   }
 
   function applyHammerBodyReaction(actor, applyChainPull = true) {
-    if (applyChainPull) {
+    if (applyChainPull && !actor.bodyAnchored) {
       const [root, firstLink] = actor.nodes;
       const dx = firstLink.x - root.x;
       const dy = firstLink.y - root.y;
@@ -5893,8 +5962,10 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       actor.vx += dx * pull;
       actor.vy += dy * pull;
     }
-    actor.vx += actor.knockbackX;
-    actor.vy += actor.knockbackY;
+    if (!actor.bodyAnchored) {
+      actor.vx += actor.knockbackX;
+      actor.vy += actor.knockbackY;
+    }
     actor.knockbackX = 0;
     actor.knockbackY = 0;
   }
@@ -6003,7 +6074,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const recoiling = player.hammerRecoiling;
     predictRope(player);
     if (!fixedTarget) predictRope(enemy);
-    solveRope(player, enemy);
+    const solvedBodyTension = solveRope(player, enemy);
     if (!fixedTarget) solveRope(enemy, player);
     const root = player.nodes[0];
     if (player.x !== root.x || player.y !== root.y) {
@@ -6014,18 +6085,23 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       if (!fixedTarget) syncRopeRoot(enemy);
     }
     if (recoiling) {
+      const recoilEndLengthSquared = (player.linkRest + .6) ** 2;
       player.hammerRecoiling = player.nodes.some((point, index, nodes) => {
         if (index === 0) return false;
         const previous = nodes[index - 1];
-        return (point.x - previous.x) ** 2 + (point.y - previous.y) ** 2 > HAMMER_RECOIL_END_LENGTH_SQUARED;
+        return (point.x - previous.x) ** 2 + (point.y - previous.y) ** 2 > recoilEndLengthSquared;
       });
     }
-    return recoiling;
+    return solvedBodyTension;
   }
 
   function step(input) {
     rememberPoses();
-    if (hammer) setHammerHeadLocked(input.holdHammerHead);
+    if (hammer) {
+      player.bodyAnchored = input.anchorHammerBody;
+      setHammerHeadLocked(input.holdHammerHead);
+      if (input.retractHammer) requestHammerRetract();
+    }
     const resolveContact = hammer ? resolveHammerContact : resolveTipContact;
     for (let i = 0; i < SUBSTEPS; i++) {
       clock += STEP;
@@ -6038,14 +6114,15 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       separateActors(player, enemy);
       if (input.aimPoint) aimAt(player, input.aimPoint.x / scale, input.aimPoint.y / scale);
       if (!hammer && i === 0 && input.press) requestStiffen(player);
-      const recoiling = advanceRopes();
+      if (hammer) updateHammerChainLength(clock <= hammerRetractUntil + 1e-8);
+      const solvedBodyTension = advanceRopes();
       if (!fixedTarget) applyRopeResistance(player.nodes, enemy.nodes);
       repelShaft(player, enemy);
       if (!fixedTarget) repelShaft(enemy, player);
       const enemyDamage = resolveContact(player, enemy);
       const playerDamage = fixedTarget ? 0 : resolveContact(enemy, player);
       if (hammer) {
-        applyHammerBodyReaction(player, !recoiling);
+        applyHammerBodyReaction(player, !solvedBodyTension);
         if (!fixedTarget) applyHammerBodyReaction(enemy);
         updateHammerDustTrails();
       } else {
@@ -6064,12 +6141,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   function stepEndingEffects() {
     if (hammer) {
       rememberPoses();
+      player.bodyAnchored = false;
       setHammerHeadLocked(false);
       for (let i = 0; i < SUBSTEPS; i++) {
         stepOffset = (i + 1) * STEP;
         moveActor(player, 0, 0);
         moveActor(enemy, 0, 0);
         separateActors(player, enemy);
+        updateHammerChainLength(false);
         advanceRopes();
         resolveHammerContact(player, enemy, false);
         resolveHammerContact(enemy, player, false);
@@ -6264,8 +6343,9 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
 function simulateRopeDuel(dt,control){
  elapsed+=dt;
- const done=ropeDuel.step({...control,press:control.press||ropeStiffenRequested,holdHammerHead:fireHeld.mouse});
- ropeStiffenRequested=false;
+ const done=ropeDuel.step({...control,press:control.press||ropeStiffenRequested,
+  holdHammerHead:fireHeld.mouse,anchorHammerBody:fireHeld.anchorHammerBody,retractHammer:hammerRetractRequested});
+ ropeStiffenRequested=hammerRetractRequested=false;
  ropeDuel.copyActors(p,enemy);
  updateEffects(dt);
  updateHud(done);
@@ -7625,25 +7705,38 @@ canvas.addEventListener('pointerdown',e=>{
  unlockAudio();
  canvas.focus({preventScroll:true});
  const locked=document.pointerLockElement===canvas;
+ const anchorHammerBody=e.button===2&&roundMode==='hammer';
  if(!locked){
-  if(e.button===0)captureMouse();
+  if(e.button===0||anchorHammerBody)captureMouse();
   if(usesMouseLock()){
-   if(e.button===0&&!headingView()&&aimSource!=='pad')Object.assign(mouse,pointerWorld(e));
+   if((e.button===0||anchorHammerBody)&&!headingView()&&aimSource!=='pad')Object.assign(mouse,pointerWorld(e));
    return;
   }
  }
  if(e.button===0){beginMouseFire(e,locked);if(!locked)canvas.setPointerCapture(e.pointerId);}
+ if(anchorHammerBody&&!locked)canvas.setPointerCapture(e.pointerId);
  refreshInput();
 });
 // Mousedown also handles presses while another mouse button is held.
 canvas.addEventListener('mousedown',e=>{
  if(state!=='running'||isSpectatorMode()||e.sourceCapabilities?.firesTouchEvents)return;
+ if(e.button===2&&roundMode==='hammer'){
+  mouse.rightDown=true;
+  queueFireEvent('anchorHammerBody',true,e.timeStamp,false);
+  return;
+ }
  if(e.button===2&&cfg.bulletMirrorEnabled){bulletMirrorRequested=true;unlockAudio();return;}
  const locked=document.pointerLockElement===canvas;
  if(usesMouseLock()&&!locked)return;
  if(e.button===0&&!mouse.down){unlockAudio();beginMouseFire(e,locked);}
 });
-window.addEventListener('mouseup',e=>{if(e.button===0)endMouseFire(e);});
+window.addEventListener('mouseup',e=>{
+ if(e.button===0)endMouseFire(e);
+ if(e.button===2&&mouse.rightDown){
+  mouse.rightDown=false;
+  queueFireEvent('anchorHammerBody',false,e.timeStamp);
+ }
+});
 canvas.addEventListener('pointermove',e=>{
  if(e.pointerType==='touch'||isSpectatorMode()||usesMouseLock()||pointerLockPending||document.pointerLockElement===canvas)return;
  applyMouseMotion(e.movementX||0,e.movementY||0);
@@ -7658,7 +7751,11 @@ document.addEventListener('pointerlockchange',()=>{
  const locked=document.pointerLockElement===canvas,wasLocked=pointerWasLocked;pointerWasLocked=locked;pointerLockPending=false;
  if(locked){
   if(!wantsMouseLock()||state!=='running'){releaseMouse();return;}
+  const anchorHammerBody=roundMode==='hammer'&&mouse.rightDown;
+  const retractHammer=hammerRetractRequested;
   pointerLockFailed=false;canvas.focus({preventScroll:true});clearFireInput();
+  if(anchorHammerBody)mouse.rightDown=fireHeld.anchorHammerBody=true;
+  hammerRetractRequested=retractHammer;
   if(!headingView())moveWorldMouse(0,0);
  }else if(wasLocked&&usesMouseLock())pause(!document.hasFocus());
 });
@@ -7671,6 +7768,10 @@ function pointerUp(e){
   cancelFireEvents(activeAim?'touch':'mouse');p.fireBuffered=false;
   if(heldMouse)mouse.down=false;
  }
+ if(cancelled&&e.pointerType!=='touch'&&mouse.rightDown){
+  mouse.rightDown=false;
+  cancelFireEvents('anchorHammerBody');
+ }
  if(activeMove)clearTouchMove();
  if(activeAim){if(!cancelled)queueFireEvent('touch',false,e.timeStamp);touch.aim=null;}
  if(!cancelled&&e.pointerType!=='touch'&&e.button===0)endMouseFire(e);
@@ -7680,7 +7781,9 @@ playArea.addEventListener('lostpointercapture',pointerUp);
 playArea.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('fullscreenchange',()=>{if(touch.aim||touch.move)clearFireInput();});
 landscapeScreen.addEventListener('change',()=>{if(touch.aim||touch.move)clearFireInput();});
-document.addEventListener('focusin',e=>{if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(e.target.tagName))keys.clear();});
+document.addEventListener('focusin',e=>{
+ if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(e.target.tagName)){keys.clear();hammerRetractRequested=false;}
+});
 window.addEventListener('keydown',e=>{
  if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(document.activeElement?.tagName))return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
@@ -7693,7 +7796,8 @@ window.addEventListener('keydown',e=>{
   return;
  }
  if(e.code==='Space'){
-  if(roundMode==='rope'&&state==='running')ropeStiffenRequested=true;
+  if(roundMode==='hammer'&&state==='running')hammerRetractRequested=true;
+  else if(roundMode==='rope'&&state==='running')ropeStiffenRequested=true;
   else if(ending?.result===state){startOrResume();if(aimSource==='mouse')captureMouse();}
   return;
  }
@@ -7713,7 +7817,7 @@ document.addEventListener('visibilitychange',()=>{
  else{scheduleStartupPreparation();queueAudioPreparation(state!=='ready');}
 });
 window.addEventListener('blur',()=>{
- keys.clear();mouse.down=false;cancelFireEvents('mouse');
+ keys.clear();mouse.down=mouse.rightDown=hammerRetractRequested=false;cancelFireEvents('mouse');cancelFireEvents('anchorHammerBody');
  // Mobile fullscreen UI can take focus while the game is still visible.
  if(!document.hidden&&document.fullscreenElement===playArea&&gamePage.hasAttribute('data-touch'))return;
  pause(true);
