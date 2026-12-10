@@ -44,6 +44,10 @@ h1{font-size:24px;line-height:30px;letter-spacing:4px;margin:0;font-weight:500;w
 .play-area{--play-height:calc(100dvh - var(--toolbar-bottom,136px) - var(--arena-gap) - env(safe-area-inset-bottom));touch-action:none}
 .arena{position:relative;width:min(100%,calc((var(--play-height) - 2px)*1.6 + 2px));margin-inline:auto;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#20282a;isolation:isolate}
 main:not([data-spectate]) .arena:has(> .overlay[hidden]){cursor:none}
+/* Keep the page cursor transparent throughout a follow-view or perspective match. */
+:root[data-mouse-aiming],:root[data-mouse-aiming] *{
+  cursor:url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAEklEQVR4nGNgGAWjYBSMAggAAAQQAAFVN1rQAAAAAElFTkSuQmCC") 0 0,none!important
+}
 canvas{display:block;width:100%;aspect-ratio:8/5;touch-action:none;user-select:none}
 #perspective-plane{position:absolute;inset:0 auto auto 0;transform-origin:0 0;pointer-events:none}
 #perspective-plane[hidden]{display:none}
@@ -88,6 +92,14 @@ summary::-webkit-details-marker{display:none}
 .match-options{--match-options-width:244px;display:grid;grid-column:-3;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:4px;width:var(--match-options-width)}
 .match-options:has(#rope-weapon:not([hidden])){--match-options-width:296px;grid-template-columns:48px minmax(0,1.1fr) minmax(0,1fr)}
 .match-options select{width:100%;min-width:0;height:32px;font-size:12px;padding:4px 6px;text-overflow:ellipsis}
+.weapon-icon-defs{position:absolute;width:0;height:0}
+#rope-weapon{position:relative}
+#rope-weapon>summary{display:flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0;border:0}
+#rope-weapon .weapon-chevron{width:8px;height:8px}
+.weapon-options{position:absolute;z-index:3;inset:calc(100% + 4px) 0 auto;display:grid;gap:2px;padding:3px;border-radius:7px;background:var(--panel)}
+.weapon-options button{display:grid;place-items:center;height:28px;padding:0;border:0}
+.weapon-options button[aria-pressed="true"]{background:#303b3d}
+.dialog .weapon-icon{width:32px;height:32px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 28px;margin:12px 0 20px;align-items:start}
 @media(width > 520px){
   .settings-grid-aligned{align-items:center;row-gap:0}
@@ -209,15 +221,30 @@ html[lang="en"] h1{letter-spacing:.02em}
 </head>
 <body>
 <main>
+ <svg class="weapon-icon-defs" aria-hidden="true">
+  <defs>
+   <circle id="weapon-hammer-head" cx="8" cy="8" r="3.75"/>
+   <symbol id="weapon-rope" viewBox="0 0 16 16"><path d="M4 12 12 4M7 4h5v5"/></symbol>
+   <symbol id="weapon-hammer" viewBox="0 0 16 16"><use href="#weapon-hammer-head" fill="currentColor"/></symbol>
+   <symbol id="weapon-hammer-pass" viewBox="0 0 16 16"><use href="#weapon-hammer-head"/></symbol>
+  </defs>
+ </svg>
  <header class="top">
   <div class="game-title"><h1>近场</h1>
     <button id="rope-mode" type="button" aria-label="↗" aria-pressed="false"><svg class="mode-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M7 4h5v5"/></svg><svg class="mode-return" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button>
   </div>
   <div class="match-options">
-   <select id="rope-weapon" aria-label="武器" hidden>
-    <option value="rope" selected>↗</option>
-    <option value="hammer">●</option>
-   </select>
+   <details id="rope-weapon" hidden>
+    <summary aria-label="武器">
+     <svg viewBox="0 0 16 16" aria-hidden="true"><use id="rope-weapon-icon" href="#weapon-rope"/></svg>
+     <svg class="weapon-chevron" viewBox="0 0 8 8" aria-hidden="true"><path d="m1.5 3 2.5 2.5L6.5 3"/></svg>
+    </summary>
+    <div class="weapon-options">
+     <button type="button" value="rope" aria-label="绳枪"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#weapon-rope"/></svg></button>
+     <button type="button" value="hammer" aria-label="流星锤"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#weapon-hammer"/></svg></button>
+     <button type="button" value="hammer-pass" aria-label="穿链流星锤"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#weapon-hammer-pass"/></svg></button>
+    </div>
+   </details>
    <label class="sr-only" for="map">地图</label>
    <select id="map">
     <option value="open" selected>地图 · 空场</option>
@@ -787,8 +814,8 @@ let implosionRequested=false,bulletMirrorRequested=false,dodgeRequested=false,bu
 const SKILL_INTERVAL=.5,skillReadyAt=new Map();
 const BULLET_PAUSE_STEPS=Math.round(1/STEP);
 let state='ready',roundMode,p,enemy,bullets=[],bulletFades=[],activationPreviewFades=[],effects=[],woundParticles=[],damageNumbers=[],damageNumberIds=[0,0],elapsed=0,kills=0,hits=0,intercepts=0,shots=0,enemyDelay=0;
-const WEAPON_MODE_SYMBOLS={rope:'↗',hammer:'●'};
-let previousShootingMap=null,ropeModeSelected=false,ropeStiffenRequested=false,ropeDuel=null;
+const WEAPON_MODE_NAMES={rope:'绳枪',hammer:'流星锤','hammer-pass':'穿链流星锤'};
+let previousShootingMap=null,ropeModeSelected=false,ropeWeapon='rope',ropeStiffenRequested=false,ropeDuel=null;
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
 let roundWinHealthBonus=0;
@@ -1009,6 +1036,9 @@ const ENGLISH={
  "恢复默认": "Restore defaults",
  "玩法说明": "How to play",
  "武器": "Weapon",
+ "绳枪": "Rope spear",
+ "流星锤": "Meteor hammer",
+ "穿链流星锤": "Pass-through meteor hammer",
  "参数方案": "Parameter presets",
  "默认": "Default",
  "「默认」方案使用固定参数。1–4 号方案的修改会自动保存。": "Default uses fixed parameters. Edits to presets 1–4 are saved automatically.",
@@ -1064,10 +1094,15 @@ function updateSettingOutput(name,value){
 function refreshOverlayText(){
  const {title,copy,button,values}=overlayContent;
  const displayValues=values.maxHp===undefined?values:{...values,hp:formatCombatValue(values.hp,values.maxHp),maxHp:formatCombatValue(values.maxHp,values.maxHp)};
- $('overlay-title').textContent=tr(title,displayValues);$('overlay-copy').textContent=tr(copy,displayValues);$('start').textContent=tr(button);
+ const heading=$('overlay-title');
+ if(Object.hasOwn(WEAPON_MODE_NAMES,title)){
+  heading.innerHTML=`<svg class="weapon-icon" viewBox="0 0 16 16" role="img" aria-label="${tr(WEAPON_MODE_NAMES[title])}"><use href="#weapon-${title}"/></svg>`;
+ }else heading.textContent=tr(title,displayValues);
+ $('overlay-copy').textContent=tr(copy,displayValues);$('start').textContent=tr(button);
  $('overlay-wins').textContent=values.wins===undefined?'':tr('总胜场 {wins}',values);
 }
 function updatePauseButton(){
+ syncAimCursor();
  const button=$('pause'),paused=state==='paused',running=state==='running';
  button.disabled=!running&&!paused;
  button.title=tr(paused?'继续':'暂停');button.setAttribute('aria-label',button.title);button.setAttribute('data-paused',String(paused));
@@ -1078,6 +1113,7 @@ function updateViewButton(){
  const label=tr(mode==='perspective'?(cfg.obliqueAffineProjection?'斜俯视仿射':'斜俯视透视'):mode==='heading'?'随瞄准转动':'固定视角');
  button.disabled=isRopeMode();
  button.dataset.view=mode;button.title=label;button.setAttribute('aria-label',label);
+ syncAimCursor();
 }
 function applyLanguage(){
  document.documentElement.lang=language==='en'?'en':'zh-CN';document.title=tr('近场');
@@ -1263,7 +1299,7 @@ function resumeExistingAudio(allowMuted=false){
 function queueAudioPreparation(afterPaint=false){
  if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
  if(!(window.AudioContext||window.webkitAudioContext))return;
- const prepared=isRopeMode()?ropePierceAudio:impactAudio;
+ const rope=isRopeMode(),prepared=rope?ropePierceAudio:impactAudio;
  if(prepared?.context===audioCtx&&audioCtx&&(!audioPreparation.requested||audioCtx.state==='running'))return;
  const generation=audioPreparation.generation;
  const prepare=()=>{
@@ -1284,7 +1320,7 @@ function queueAudioPreparation(afterPaint=false){
    });
   });
  }else if(typeof window.requestIdleCallback==='function'){
-  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare);
+  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare,rope?undefined:{timeout:100});
  }else{
   audioPreparation.kind='timer';audioPreparation.handle=window.setTimeout(prepare,32);
  }
@@ -1292,7 +1328,9 @@ function queueAudioPreparation(afterPaint=false){
 function deferAudioUnlock(){
  if(!cfg.sound)return;
  audioPreparation.requested=true;
- cancelAudioPreparation();queueAudioPreparation(true);
+ // Keep the shooting warm-up already queued by the start screen.
+ if(isRopeMode())cancelAudioPreparation();
+ queueAudioPreparation(true);
 }
 function unlockAudio(allowMuted=false){
  if((!cfg.sound&&!allowMuted)||document.hidden)return;
@@ -1780,13 +1818,14 @@ function applyMouseMotion(dx,dy,relative=false){
  }
 }
 function losePad(){flushSettings();const used=moveSource==='pad'||aimSource==='pad';gamepadIndex=null;padPrev=[];padFireDown=false;cancelFireEvents('pad');rightAnchor=rightPrev={x:0,y:0,m:0};if(moveSource==='pad')moveSource='keyboard';if(aimSource==='pad')aimSource='mouse';refreshInput();if(used){pause();toast('手柄已断开');}}
-function selectedMatchMode(){return ropeModeSelected?$('rope-weapon').value:$('mode').value;}
+function selectedMatchMode(){return ropeModeSelected?ropeWeapon:$('mode').value;}
 function reset(run=false){
  const nextMode=selectedMatchMode();
  if(ropeModeSelected&&!isRopeMode()){
   previousShootingMap=mapId;
   cancelAudioPreparation();
  }else if(!ropeModeSelected&&isRopeMode()){
+  cancelAudioPreparation();
   setMap(previousShootingMap??'open');
   previousShootingMap=null;
  }
@@ -1799,7 +1838,11 @@ function reset(run=false){
  $('rope-difficulty').hidden=!isRopeMode();
  $('rope-mode').setAttribute('aria-pressed',String(isRopeMode()));
  $('rope-mode').setAttribute('aria-label',isRopeMode()?'⊕':'↗');
- $('rope-weapon').hidden=!isRopeMode();
+ const weaponMenu=$('rope-weapon');
+ weaponMenu.open=false;
+ weaponMenu.hidden=!isRopeMode();
+ $('rope-weapon-icon').setAttribute('href',`#weapon-${ropeWeapon}`);
+ for(const button of weaponMenu.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.value===ropeWeapon));
  $('how-to-play').hidden=isRopeMode();
  if(cfg.phosphor){clearPhosphor();phosphorTime=0;}
  hitShakes.length=0;
@@ -1810,7 +1853,7 @@ function reset(run=false){
  const spectating=isSpectatorMode();
  if(spectating||isRopeMode())releaseMouse();
  gamePage.toggleAttribute('data-spectate',spectating);
- if(run)stopStartupPreparation();
+ if(run||isRopeMode())stopStartupPreparation();
  seed=3947+(rounds++*813);p=createActor(0,W*.25,H*.5);cameraAngle=filteredCameraTarget=p.aim+Math.PI/2;
  if(!spectating&&headingView())centerFollowAim(p);
  ending=null;defeatedEnemy=null;pendingRopePierce=null;
@@ -1822,7 +1865,7 @@ function reset(run=false){
  clearFireInput();keys.clear();spawnEnemy();constrainActor(p);
  if(isRopeMode()){
   ropeDuel??=createRopeDuel(STEP,emitRopeHitEffects,addWoundDust);
-  ropeDuel.reset(roundMode==='hammer',$('rope-difficulty').value,mapId==='rope-ring'?ROPE_RING_RADIUS:0);
+  ropeDuel.reset(isHammerMode(),$('rope-difficulty').value,mapId==='rope-ring'?ROPE_RING_RADIUS:0,roundMode==='hammer-pass');
   ropeDuel.copyActors(p,enemy);
  }
  if(!spectating&&!headingView()&&aimSource==='mouse'&&!pointerWasLocked&&lastMousePosition.clientX!==null){
@@ -1834,12 +1877,13 @@ function reset(run=false){
  state=run?'running':'ready';
  updatePauseButton();updateViewButton();updateHud(true);
  if(run){$('overlay').hidden=true;$('settings').open=false;announce('游戏开始');deferAudioUnlock();}
- else if(isRopeMode())showOverlay(WEAPON_MODE_SYMBOLS[roundMode],'','开始');
+ else if(isRopeMode())showOverlay(roundMode,'','开始');
  else showOverlay('','','开始');
 }
 function isPracticeMode(){return roundMode==='practice'||roundMode==='practice-dodge';}
 function isSpectatorMode(){return roundMode==='spectate';}
-function isRopeMode(){return roundMode==='rope'||roundMode==='hammer';}
+function isHammerMode(){return roundMode==='hammer'||roundMode==='hammer-pass';}
+function isRopeMode(){return roundMode==='rope'||isHammerMode();}
 function spawnEnemy(){
  const x=W*.75,y=H*.5;
  enemy=createActor(1,x,y);enemy.aim=Math.atan2(p.y-y,p.x-x);constrainActor(enemy);
@@ -1884,7 +1928,7 @@ function pause(focusLost=false){
  const spectating=isSpectatorMode();
  mouseFocusInterrupted=focusLost&&aimSource==='mouse'&&!spectating;
  state='paused';hitShakes.length=0;releaseMouse();clearFireInput();keys.clear();updatePauseButton();
- showOverlay(isRopeMode()?WEAPON_MODE_SYMBOLS[roundMode]:'暂停中',spectating||isRopeMode()?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
+ showOverlay(isRopeMode()?roundMode:'暂停中',spectating||isRopeMode()?'':'可以调整设置，也可以继续对战。','继续');announce('已暂停');
 }
 function resume(){if(state!=='paused')return;state='running';mouseFocusInterrupted=false;renderStepReady=false;accumulator=0;last=0;$('overlay').hidden=true;updatePauseButton();$('settings').open=false;deferAudioUnlock();}
 function togglePause(){if(state==='running')pause();else if(state==='paused')resume();}
@@ -1927,7 +1971,7 @@ function updateEnding(dt){
  ending.age=Math.min(ending.duration,ending.age+dt);
  if(isRopeMode()){
   ropeDuel.stepEndingEffects();
-  if(roundMode==='hammer')ropeDuel.copyActors(p,enemy);
+  if(isHammerMode())ropeDuel.copyActors(p,enemy);
  }else{
   advanceMapMechanics(dt);
   for(const actor of ending.actors){if(actor){updateActorHitMarks(actor,dt);moveActor(actor,0,0,.16,dt);}}
@@ -2140,6 +2184,9 @@ function moveTouchStick(e){
 function clearTouchMove(){
  if(!touch.move)return;
  touch.move=null;touchStick.removeAttribute('data-held');touchStick.firstElementChild.style.transform='';
+}
+function syncAimCursor(){
+ document.documentElement.toggleAttribute('data-mouse-aiming',state==='running'&&headingView()&&!isSpectatorMode());
 }
 function releaseMouse(){
  pointerWasLocked=false;
@@ -3150,7 +3197,7 @@ function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage
 function emitRopeHitEffects(contact,vx,vy,team,closingSpeed,offset,damage){
  const strength=clamp(closingSpeed/DEFAULTS.launchSpeed,.08,1.5);
  impactEffect(contact,strength,vx,vy,0,0,team,offset,true);
- if(roundMode==='hammer')addHitShake(damage/COMBAT_DISPLAY_SCALE,team===0,-contact.nx,-contact.ny);
+ if(isHammerMode())addHitShake(damage/COMBAT_DISPLAY_SCALE,team===0,-contact.nx,-contact.ny);
  playRopePierceSound(closingSpeed);
 }
 function interceptEffect(x,y){effects.push({kind:'intercept',x,y,age:0,life:.18});capEffectCount();}
@@ -4912,9 +4959,9 @@ function createStartupAIJob(){
   return phase===5;
  };
 }
-const startupPreparation={job:null,handle:null,kind:null,cancelled:false,done:false};
+const startupPreparation={job:null,handle:null,kind:null,done:false};
 function stopStartupPreparation(){
- startupPreparation.cancelled=true;startupPreparation.job=null;
+ // Keep the job so it can continue on the next shooting start screen.
  if(startupPreparation.handle!==null){
   if(startupPreparation.kind==='idle')window.cancelIdleCallback?.(startupPreparation.handle);
   else window.clearTimeout?.(startupPreparation.handle);
@@ -4923,7 +4970,7 @@ function stopStartupPreparation(){
 }
 function runStartupSlice(deadline){
  startupPreparation.handle=null;
- if(startupPreparation.cancelled||startupPreparation.done||state!=='ready'||isRopeMode()||document.hidden)return;
+ if(startupPreparation.done||state!=='ready'||isRopeMode()||document.hidden)return;
  const started=performance.now();let steps=0;
  while(!startupPreparation.done&&steps<8&&performance.now()-started<3){
   if(deadline&&!deadline.didTimeout&&deadline.timeRemaining()<3)break;
@@ -4931,10 +4978,11 @@ function runStartupSlice(deadline){
   steps++;
   if(deadline?.didTimeout)break;
  }
- scheduleStartupPreparation();
+ if(startupPreparation.done)startupPreparation.job=null;
+ else scheduleStartupPreparation();
 }
 function scheduleStartupPreparation(){
- if(startupPreparation.cancelled||startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||isRopeMode()||document.hidden)return;
+ if(startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||isRopeMode()||document.hidden)return;
  if(typeof window.requestIdleCallback!=='function'&&typeof window.setTimeout!=='function')return;
  if(!startupPreparation.job)startupPreparation.job=createStartupAIJob();
  if(typeof window.requestIdleCallback==='function'){
@@ -4977,7 +5025,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
   const LINKS = 10;
   const LINK_REST = 18;
-  const ROPE_REST_LENGTH = LINKS * LINK_REST;
+  const SHORT_HAMMER_LINK_REST = 15;
   const REST_TENSION_STIFFNESS = 20000;
   const STIFFENED_TENSION_STIFFNESS = 49000;
   const REST_BEND_STIFFNESS = .08;
@@ -5006,11 +5054,11 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const TIP_INVERSE_MASS = .65;
   const HAMMER_MASS_RATIO = 1.5;
   const HAMMER_BEND_STIFFNESS = 0;
-  const HAMMER_RETRACTED_LINK_REST = LINK_REST * .5;
+  const HAMMER_PASS_BEND_STIFFNESS = .04;
+  const HAMMER_RETRACT_LENGTH_RATIO = .5;
   const HAMMER_RETRACT_TIME = .15;
-  const HAMMER_REEL_STEP = (LINK_REST - HAMMER_RETRACTED_LINK_REST) * STEP / HAMMER_RETRACT_TIME;
   const HAMMER_RETRACT_COOLDOWN = 1;
-  const HAMMER_MAX_DRAW_LENGTH = ROPE_REST_LENGTH * 1.5;
+  const HAMMER_PASS_RESISTANCE = .10;
   const HAMMER_MAX_PULL_ACCELERATION = 2000;
   const HAMMER_LOCKED_MAX_PULL_ACCELERATION = 1800;
   const HAMMER_RADIUS = 6;
@@ -5061,14 +5109,14 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     if (fixed) return body;
     const tipInverseMass = TIP_INVERSE_MASS * tipGuideScale;
     const nodes = Array.from({ length: LINKS + 1 }, (_, index) => {
-      const length = LINK_REST * index;
+      const length = linkRestLength * index;
       const px = x + Math.cos(angle) * length;
       const py = y + Math.sin(angle) * length;
       return { x: px, y: py, px, py, vx: 0, vy: 0, invMass: index === 0 ? 0 : index === LINKS ? tipInverseMass : 1.8 };
     });
     const tip = nodes.at(-1);
     tip.ringImpactSpeed = 0;
-    return { ...body, nodes, tip, linkRest: LINK_REST,
+    return { ...body, nodes, tip, linkRest: linkRestLength,
       stretch: new Float64Array(LINKS), shaftContacts: Array(LINKS).fill(null),
       shaftCompression: hammer ? null : new Float64Array(LINKS),
       frameShaftCompression: hammer ? null : new Float64Array(LINKS),
@@ -5079,6 +5127,12 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   let player;
   let enemy;
   let hammer;
+  let passThroughChain;
+  let linkRestLength;
+  let ropeRestLength;
+  let hammerMaxDrawLength;
+  let hammerRetractedLinkLength;
+  let hammerReelStep;
   let fixedTarget;
   let ringRadius;
   let tipGuideScale;
@@ -5105,13 +5159,19 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     botHammerSwing = { phase: 'idle', side: 1, until: 0 };
   }
 
-  function reset(useHammer, difficulty, arenaRadius) {
+  function reset(useHammer, difficulty, arenaRadius, allowChainPassage) {
     hammer = useHammer;
+    passThroughChain = allowChainPassage;
+    linkRestLength = passThroughChain ? SHORT_HAMMER_LINK_REST : LINK_REST;
+    ropeRestLength = LINKS * linkRestLength;
+    hammerMaxDrawLength = ropeRestLength * 1.5;
+    hammerRetractedLinkLength = linkRestLength * HAMMER_RETRACT_LENGTH_RATIO;
+    hammerReelStep = (linkRestLength - hammerRetractedLinkLength) * STEP / HAMMER_RETRACT_TIME;
     fixedTarget = difficulty === 'practice';
     ringRadius = arenaRadius / scale;
     tipGuideScale = hammer ? 1 / HAMMER_MASS_RATIO : 1;
     const ringSpawnOffset = ROPE_RING_RADIUS / scale * .75;
-    const spawnOffset = ringRadius ? ringSpawnOffset : ROPE_REST_LENGTH + 20;
+    const spawnOffset = ringRadius ? ringSpawnOffset : ropeRestLength + 20;
     const enemySpawnOffset = fixedTarget ? ringSpawnOffset - 75 / scale : spawnOffset;
     player = makeActor(W / 2 - spawnOffset, H / 2, 0, 0);
     enemy = makeActor(W / 2 + enemySpawnOffset, H / 2, Math.PI, 1, fixedTarget);
@@ -5258,8 +5318,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
   function updateHammerChainLength(retracting) {
     player.linkRest = retracting
-      ? Math.max(HAMMER_RETRACTED_LINK_REST, player.linkRest - HAMMER_REEL_STEP)
-      : Math.min(LINK_REST, player.linkRest + HAMMER_REEL_STEP);
+      ? Math.max(hammerRetractedLinkLength, player.linkRest - hammerReelStep)
+      : Math.min(linkRestLength, player.linkRest + hammerReelStep);
   }
 
   function requestHammerRetract() {
@@ -5287,7 +5347,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     }
 
     if (!evading && swing.phase === 'idle' && clock >= swing.until
-        && distance <= ROPE_REST_LENGTH + (countering ? 17 : 12)) {
+        && distance <= ropeRestLength + (countering ? 17 : 12)) {
       const tipSide = cross(nx, ny, enemy.tip.x - enemy.x, enemy.tip.y - enemy.y);
       swing.side = Math.abs(tipSide) > 16 ? Math.sign(tipSide) : -swing.side;
       swing.phase = 'windup';
@@ -5306,7 +5366,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const windingUp = swing.phase === 'windup';
     const swinging = swing.phase === 'swing';
     const attacking = windingUp || swinging;
-    const desiredDistance = ROPE_REST_LENGTH + 6;
+    const desiredDistance = ropeRestLength + 6;
     const advance = evading ? -.85 : attacking ? 0 : clamp((distance - desiredDistance) / 36, -.75, 1);
     const attackStrafe = swing.side * (windingUp ? .30 : -.78);
     const lateral = evading ? .65 * botEvadeSide : attacking ? attackStrafe : .75 * strafe;
@@ -5344,8 +5404,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       botAdvanceUntil = clock + .19;
     }
     const attacking = clock < botAdvanceUntil;
-    const engageDistance = ROPE_REST_LENGTH - (hammer ? 17 : 22);
-    const waitDistance = ROPE_REST_LENGTH + (hammer ? 25 : 28);
+    const engageDistance = ropeRestLength - (hammer ? 17 : 22);
+    const waitDistance = ropeRestLength + (hammer ? 25 : 28);
     const desiredDistance = attacking ? engageDistance : waitDistance;
     const advance = evading ? -.85 : clamp((distance - desiredDistance) / (attacking ? 27 : 50), -.75, 1);
     const lateral = evading ? .65 * botEvadeSide : strafe * (attacking ? .55 : .85);
@@ -5354,7 +5414,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const lead = hard ? .093 : .075;
     const aimX = player.x + player.vx * lead;
     const aimY = player.y + player.vy * lead;
-    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? (hammer ? 90 : attacking ? 9 : 23) : 8);
+    const lateralAim = side * (distance < ropeRestLength + 48 ? (hammer ? 90 : attacking ? 9 : 23) : 8);
     aimAt(enemy, aimX - ny * lateralAim, aimY + nx * lateralAim);
 
     if (hammer || !attacking) return;
@@ -5377,13 +5437,13 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       controlTacticalEnemy(distance, nx, ny, strafe, side);
       return;
     }
-    const desiredDistance = ROPE_REST_LENGTH + (hammer ? 5 : enemy.stiffenTime > 0 ? -22 : 25);
+    const desiredDistance = ropeRestLength + (hammer ? 5 : enemy.stiffenTime > 0 ? -22 : 25);
     const advance = clamp((distance - desiredDistance) / 47, -.75, 1);
     moveActor(enemy, nx * advance - ny * strafe, ny * advance + nx * strafe);
 
     const tip = enemy.tip;
     const lead = .075;
-    const lateralAim = side * (distance < ROPE_REST_LENGTH + 48 ? (hammer ? 90 : 23) : 8);
+    const lateralAim = side * (distance < ropeRestLength + 48 ? (hammer ? 90 : 23) : 8);
     aimAt(enemy, player.x + player.vx * lead - ny * lateralAim, player.y + player.vy * lead + nx * lateralAim);
     if (hammer) return;
     const tipX = player.x + player.vx * lead - tip.x;
@@ -5391,7 +5451,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const along = tipX * nx + tipY * ny;
     const across = cross(nx, ny, tipX, tipY);
     const approaching = (tip.vx - player.vx) * nx + (tip.vy - player.vy) * ny;
-    if (distance < ROPE_REST_LENGTH + 40 && Math.abs(side) < .68 && along > 7 && along < 67
+    if (distance < ropeRestLength + 40 && Math.abs(side) < .68 && along > 7 && along < 67
         && Math.abs(across) < 27 && approaching > -72) requestStiffen(enemy);
   }
 
@@ -5457,8 +5517,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       previousX = directionX;
       previousY = directionY;
     }
-    if (length <= HAMMER_MAX_DRAW_LENGTH) return;
-    let maxLength = HAMMER_MAX_DRAW_LENGTH;
+    if (length <= hammerMaxDrawLength) return;
+    let maxLength = hammerMaxDrawLength;
     if (bodyInverseMass === 0) {
       // Neither end can move, so the distance between the anchors is a lower bound.
       const root = nodes[0];
@@ -5491,7 +5551,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   function solveRope(actor, target) {
     const { nodes, stretch, shaftContacts, shaftCompression, linkRest } = actor;
     const locked = actor.tip.invMass === 0;
-    const solvesBodyTension = !actor.bodyAnchored && (actor.hammerRecoiling || linkRest < LINK_REST);
+    const solvesBodyTension = !actor.bodyAnchored && (actor.hammerRecoiling || linkRest < linkRestLength);
     const rootTensionInverseMass = solvesBodyTension ? HAMMER_BODY_INVERSE_MASS : 0;
     const movingNodeEnd = locked ? LINKS : nodes.length;
     const rigidity = hammer ? 0 : Math.sin(Math.PI * actor.stiffenTime / STIFFEN_TIME);
@@ -5501,7 +5561,9 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const compressionResponse = mix(1 / 3, 1, rigidity);
     const compressionEnergyScale = .5 * compressionResponse;
     const midpointStiffness = STIFFENED_BEND_STIFFNESS * rigidity;
-    const bendingStiffness = hammer ? HAMMER_BEND_STIFFNESS : REST_BEND_STIFFNESS * (1 - rigidity);
+    const bendingStiffness = hammer
+      ? (passThroughChain ? HAMMER_PASS_BEND_STIFFNESS : HAMMER_BEND_STIFFNESS)
+      : REST_BEND_STIFFNESS * (1 - rigidity);
     const passes = 9;
     shaftContacts.fill(null);
     shaftCompression?.fill(0);
@@ -5537,7 +5599,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         b.y += dy * correction * b.invMass;
       }
       if (midpointStiffness || bendingStiffness) straightenShaft(nodes, midpointStiffness, bendingStiffness);
-      constrainShaft(actor, target);
+      if (!passThroughChain) constrainShaft(actor, target);
       if (locked && pass >= passes - 3) limitHammerDrawLength(nodes, actor.bodyAnchored ? 0 : HAMMER_BODY_INVERSE_MASS);
       if (!actor.bodyAnchored && (locked || solvesBodyTension)) clampBodyPosition(nodes[0]);
       for (let i = 1; i < movingNodeEnd; i++) {
@@ -5760,6 +5822,45 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     }
   }
 
+  function resistChainPassage(actor, target) {
+    const { nodes, tip } = actor;
+    let closestSquared = SHAFT_BODY_RADIUS ** 2;
+    let segment = -1;
+    let fraction = 0;
+    for (let i = 0; i < LINKS; i++) {
+      if (i === LINKS - 1 && (tip.x - target.x) ** 2 + (tip.y - target.y) ** 2 <= HAMMER_CONTACT_RADIUS ** 2) continue;
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const t = segmentFraction(target, a, b);
+      const dx = mix(a.x, b.x, t) - target.x;
+      const dy = mix(a.y, b.y, t) - target.y;
+      const distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < closestSquared) {
+        closestSquared = distanceSquared;
+        segment = i;
+        fraction = t;
+      }
+    }
+    if (segment === -1) return;
+
+    const a = nodes[segment];
+    const b = nodes[segment + 1];
+    const aWeight = 1 - fraction;
+    const bodyInverseMass = fixedTarget || target.bodyAnchored ? 0 : HAMMER_BODY_INVERSE_MASS;
+    const inverseMass = aWeight ** 2 * a.invMass + fraction ** 2 * b.invMass + bodyInverseMass;
+    if (inverseMass < 1e-6) return;
+    const strength = 1 - closestSquared / SHAFT_BODY_RADIUS ** 2;
+    const response = strength * HAMMER_PASS_RESISTANCE / inverseMass;
+    const impulseX = (target.vx - mix(a.vx, b.vx, fraction)) * response;
+    const impulseY = (target.vy - mix(a.vy, b.vy, fraction)) * response;
+    a.vx += impulseX * aWeight * a.invMass;
+    a.vy += impulseY * aWeight * a.invMass;
+    b.vx += impulseX * fraction * b.invMass;
+    b.vy += impulseY * fraction * b.invMass;
+    target.vx -= impulseX * bodyInverseMass;
+    target.vy -= impulseY * bodyInverseMass;
+  }
+
   function tipAlignment(attacker, time, nx, ny) {
     const { tip, nodes } = attacker;
     const neck = nodes[LINKS - 1];
@@ -5894,9 +5995,12 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
 
   function resolveHammerContact(attacker, target, inPlay = true) {
     const { tip } = attacker;
+    const selfContact = attacker === target;
     const fixedHead = tip.invMass === 0;
-    const bodyInverseMass = inPlay && !fixedTarget && !target.bodyAnchored ? HAMMER_BODY_INVERSE_MASS : 0;
-    if (fixedHead && bodyInverseMass === 0) return 0;
+    const movableBody = !target.bodyAnchored && (selfContact || inPlay && !fixedTarget);
+    const bodyInverseMass = movableBody ? HAMMER_BODY_INVERSE_MASS : 0;
+    const inverseMass = tip.invMass + bodyInverseMass;
+    if (inverseMass === 0) return 0;
     const radius = HAMMER_CONTACT_RADIUS;
     const startX = tip.px - target.px;
     const startY = tip.py - target.py;
@@ -5904,7 +6008,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const endY = tip.y - target.y;
     const dx = endX - startX;
     const dy = endY - startY;
-    if (startX * startX + startY * startY >= (radius + 1) ** 2) attacker.hammerContact = false;
+    if (!selfContact && startX * startX + startY * startY >= (radius + 1) ** 2) attacker.hammerContact = false;
     const entry = circleEntryTime(startX, startY, dx, dy, radius);
     if (entry === null && endX * endX + endY * endY >= radius * radius) return 0;
 
@@ -5914,11 +6018,35 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     const nx = distance > 1e-6 ? offsetX / distance : 1;
     const ny = distance > 1e-6 ? offsetY / distance : 0;
     const closing = Math.max(0, -((tip.vx - target.vx) * nx + (tip.vy - target.vy) * ny));
-    const collisionImpulse = (1 + HAMMER_RESTITUTION) * closing / (tip.invMass + bodyInverseMass);
+    const collisionImpulse = (1 + HAMMER_RESTITUTION) * closing / inverseMass;
     const tipVelocityChange = collisionImpulse * tip.invMass;
     const bodyVelocityChange = collisionImpulse * bodyInverseMass;
     tip.vx += nx * tipVelocityChange;
     tip.vy += ny * tipVelocityChange;
+    if (selfContact) {
+      target.vx -= nx * bodyVelocityChange;
+      target.vy -= ny * bodyVelocityChange;
+      const overlap = Math.max(0, radius - (endX * nx + endY * ny));
+      if (overlap > 0) {
+        const correction = overlap / inverseMass;
+        if (movableBody) {
+          target.x -= nx * correction * bodyInverseMass;
+          target.y -= ny * correction * bodyInverseMass;
+          clampBodyPosition(target);
+          syncRopeRoot(target);
+        }
+        if (!fixedHead) {
+          tip.x += nx * correction * tip.invMass;
+          tip.y += ny * correction * tip.invMass;
+          if (ringRadius) constrainHammerHeadToRing(tip, true);
+          else {
+            tip.x = clamp(tip.x, EDGE, W - EDGE);
+            tip.y = clamp(tip.y, EDGE, H - EDGE);
+          }
+        }
+      }
+      return 0;
+    }
     target.knockbackX -= nx * bodyVelocityChange;
     target.knockbackY -= ny * bodyVelocityChange;
     if (fixedHead) {
@@ -6117,8 +6245,13 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       if (hammer) updateHammerChainLength(clock <= hammerRetractUntil + 1e-8);
       const solvedBodyTension = advanceRopes();
       if (!fixedTarget) applyRopeResistance(player.nodes, enemy.nodes);
-      repelShaft(player, enemy);
-      if (!fixedTarget) repelShaft(enemy, player);
+      const resolveShaftContact = passThroughChain ? resistChainPassage : repelShaft;
+      resolveShaftContact(player, enemy);
+      if (!fixedTarget) resolveShaftContact(enemy, player);
+      if (hammer) {
+        resolveHammerContact(player, player);
+        if (!fixedTarget) resolveHammerContact(enemy, enemy);
+      }
       const enemyDamage = resolveContact(player, enemy);
       const playerDamage = fixedTarget ? 0 : resolveContact(enemy, player);
       if (hammer) {
@@ -6150,6 +6283,12 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
         separateActors(player, enemy);
         updateHammerChainLength(false);
         advanceRopes();
+        if (passThroughChain) {
+          resistChainPassage(player, enemy);
+          resistChainPassage(enemy, player);
+        }
+        resolveHammerContact(player, player, false);
+        resolveHammerContact(enemy, enemy, false);
         resolveHammerContact(player, enemy, false);
         resolveHammerContact(enemy, player, false);
         updateHammerDustTrails();
@@ -7621,7 +7760,7 @@ function frame(now){
   accumulator=0;
   if(ending&&damageNumbers.length){updateDamageNumbers(dt);renderDirty=true;}
   if(isRopeMode()&&state==='finished'){
-   if(roundMode==='hammer')ropeDuel.updateHammerDustTrails(dt,dt);
+   if(isHammerMode())ropeDuel.updateHammerDustTrails(dt,dt);
    if(effects.length||woundParticles.length){updateEffects(dt);renderDirty=true;}
   }
  }
@@ -7705,7 +7844,7 @@ canvas.addEventListener('pointerdown',e=>{
  unlockAudio();
  canvas.focus({preventScroll:true});
  const locked=document.pointerLockElement===canvas;
- const anchorHammerBody=e.button===2&&roundMode==='hammer';
+ const anchorHammerBody=e.button===2&&isHammerMode();
  if(!locked){
   if(e.button===0||anchorHammerBody)captureMouse();
   if(usesMouseLock()){
@@ -7720,7 +7859,7 @@ canvas.addEventListener('pointerdown',e=>{
 // Mousedown also handles presses while another mouse button is held.
 canvas.addEventListener('mousedown',e=>{
  if(state!=='running'||isSpectatorMode()||e.sourceCapabilities?.firesTouchEvents)return;
- if(e.button===2&&roundMode==='hammer'){
+ if(e.button===2&&isHammerMode()){
   mouse.rightDown=true;
   queueFireEvent('anchorHammerBody',true,e.timeStamp,false);
   return;
@@ -7751,7 +7890,7 @@ document.addEventListener('pointerlockchange',()=>{
  const locked=document.pointerLockElement===canvas,wasLocked=pointerWasLocked;pointerWasLocked=locked;pointerLockPending=false;
  if(locked){
   if(!wantsMouseLock()||state!=='running'){releaseMouse();return;}
-  const anchorHammerBody=roundMode==='hammer'&&mouse.rightDown;
+  const anchorHammerBody=isHammerMode()&&mouse.rightDown;
   const retractHammer=hammerRetractRequested;
   pointerLockFailed=false;canvas.focus({preventScroll:true});clearFireInput();
   if(anchorHammerBody)mouse.rightDown=fireHeld.anchorHammerBody=true;
@@ -7796,7 +7935,7 @@ window.addEventListener('keydown',e=>{
   return;
  }
  if(e.code==='Space'){
-  if(roundMode==='hammer'&&state==='running')hammerRetractRequested=true;
+  if(isHammerMode()&&state==='running')hammerRetractRequested=true;
   else if(roundMode==='rope'&&state==='running')ropeStiffenRequested=true;
   else if(ending?.result===state){startOrResume();if(aimSource==='mouse')captureMouse();}
   return;
@@ -7860,7 +7999,7 @@ function applyMatchMode(control){
  if(BOT_LEVELS[mode])cfg.difficulty=mode;
  if(BOT_LEVELS[mode]&&BOT_LEVELS[roundMode]){roundMode=mode;saveSettings();return;}
  saveSettings();reset(run);$('settings').open=settingsOpen;render();
- if(!run){scheduleStartupPreparation();queueAudioPreparation();}
+ if(!run){queueAudioPreparation();scheduleStartupPreparation();}
 }
 $('mode').addEventListener('change',e=>applyMatchMode(e.currentTarget));
 $('rope-difficulty').addEventListener('change',e=>{
@@ -7871,8 +8010,26 @@ $('rope-difficulty').addEventListener('change',e=>{
  saveSettings();
  if(state==='running')control.blur();
 });
-$('rope-weapon').addEventListener('change',e=>{
- if(isRopeMode())applyMatchMode(e.currentTarget);
+const ropeWeaponMenu=$('rope-weapon');
+ropeWeaponMenu.addEventListener('click',e=>{
+ const button=e.target.closest('button');
+ if(!button||!isRopeMode())return;
+ ropeWeaponMenu.open=false;
+ if(button.value!==ropeWeapon){
+  ropeWeapon=button.value;
+  applyMatchMode(button);
+ }
+ if(state==='running')button.blur();
+ else ropeWeaponMenu.querySelector('summary').focus();
+});
+ropeWeaponMenu.addEventListener('keydown',e=>{
+ if(e.code==='Escape'&&ropeWeaponMenu.open){
+  ropeWeaponMenu.open=false;
+  ropeWeaponMenu.querySelector('summary').focus();
+ }
+});
+document.addEventListener('pointerdown',e=>{
+ if(ropeWeaponMenu.open&&!ropeWeaponMenu.contains(e.target))ropeWeaponMenu.open=false;
 });
 $('rope-map').addEventListener('change',e=>{
  if(isRopeMode())applyMatchMode(e.currentTarget);
@@ -7965,9 +8122,9 @@ function restoreSettings(){
   if(VIEW_MODES.includes(saved.view))cfg.view=saved.view;
   const {difficulty,mode}=saved;
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
-  ropeModeSelected=Object.hasOwn(WEAPON_MODE_SYMBOLS,mode);
+  ropeModeSelected=Object.hasOwn(WEAPON_MODE_NAMES,mode);
   const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
-  $('rope-weapon').value=savedWeapon==='hammer'?'hammer':'rope';
+  ropeWeapon=Object.hasOwn(WEAPON_MODE_NAMES,savedWeapon)?savedWeapon:'rope';
   $('rope-map').value=saved.ropeMap==='rope-ring'?'rope-ring':'open';
   const ropeDifficulty=saved.ropeDifficulty;
   const ropeDifficultyControl=$('rope-difficulty');
@@ -7995,7 +8152,7 @@ function writeSettings(presets,slot,values){
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
  const saved={values:savedValues,presets,presetSlot:slot,
   sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
-  ropeWeapon:$('rope-weapon').value,ropeMap:$('rope-map').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
+  ropeWeapon,ropeMap:$('rope-map').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
  try{
   localStorage.setItem(SETTINGS_KEY,JSON.stringify(saved));
@@ -8023,7 +8180,6 @@ for(const name of SETTING_NAMES)$(name).addEventListener('input',()=>{
   renderDirty=true;return;
  }
  if(name==='followFov'){renderDirty=true;return;}
- stopStartupPreparation();
  if(name==='worldMouseSensitivity'){syncWorldMouseLock();return;}
  if(name==='mouseSensitivity')return;
  if(name==='actorRadius'||name==='minRadiusRatio'||name==='actorAspect')resizeActors();
@@ -8078,7 +8234,6 @@ $('preset-slot').addEventListener('change',()=>{
  updatePresetControls();
  if(!samePresetValues(cfg,preset)){
   const gameplayChanged=PRESET_SETTING_NAMES.some(name=>name!=='followFov'&&cfg[name]!==preset[name]);
-  if(gameplayChanged)stopStartupPreparation();
   const healthChanged=cfg.maxHealth!==preset.maxHealth;
   const shapeChanged=['actorRadius','minRadiusRatio','actorAspect'].some(name=>cfg[name]!==preset[name]);
   applySettingValues(PRESET_SETTING_NAMES,preset);
@@ -8090,7 +8245,6 @@ $('preset-slot').addEventListener('change',()=>{
  refreshPresetStatus();
 });
 $('defaults').addEventListener('click',()=>{
- stopStartupPreparation();
  applySettingValues(SETTING_NAMES,DEFAULTS);
  hitShakes.length=0;
  for(const name of SETTING_NAMES)dirtySettingNames.add(name);
