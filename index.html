@@ -20,10 +20,10 @@ main{--arena-gap:8px;max-width:1200px;margin:auto}
 .top{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:6px;padding-bottom:var(--arena-gap)}
 .game-title{display:flex;align-items:center;gap:8px;min-width:0}
 h1{font-size:24px;line-height:30px;letter-spacing:4px;margin:0;font-weight:500;white-space:nowrap}
-#rope-mode{flex:none}
-#rope-mode[aria-pressed="true"] .mode-enter,#rope-mode[aria-pressed="false"] .mode-return{display:none}
+.mode-button{flex:none}
+.top .mode-button[aria-pressed="true"]{color:var(--bg);background:var(--accent);border-color:var(--accent)}
 .tools{display:flex;align-items:center;gap:6px;grid-column:-2}
-.tools>button,.settings>summary,#rope-mode{display:grid;place-items:center;width:32px;height:32px;padding:0}
+.tools>button,.settings>summary,.mode-button{display:grid;place-items:center;width:32px;height:32px;padding:0}
 #language{font-size:11px;line-height:1}
 .top svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #pause[data-paused="true"] .pause-mark,#pause:not([data-paused="true"]) .play-mark,#sound[aria-pressed="false"] .sound-waves,#sound[aria-pressed="true"] .sound-mute{display:none}
@@ -186,7 +186,7 @@ html[lang="en"] h1{letter-spacing:.02em}
   #fullscreen{display:none}
   .overlay .dialog p{font-size:11px}
   .dialog h2{font-size:20px}
-  .tools>button,.settings>summary,#rope-mode{width:30px;height:30px}
+  .tools>button,.settings>summary,.mode-button{width:30px;height:30px}
   html[lang="en"] h1{font-size:18px}
 }
 @media(max-width:410px){
@@ -199,7 +199,7 @@ html[lang="en"] h1{letter-spacing:.02em}
 }
 @media(max-width:340px){
   .tools{gap:3px}
-  .tools>button,.settings>summary,#rope-mode{width:28px}
+  .tools>button,.settings>summary,.mode-button{width:28px}
 }
 @media(pointer:coarse) and (orientation:landscape) and (min-width:680px){
   .top{grid-template-columns:auto minmax(0,1fr) auto}
@@ -217,6 +217,25 @@ html[lang="en"] h1{letter-spacing:.02em}
 :root[data-phosphor] .touch-stick{background:#111616c9}
 :root[data-phosphor] .touch-knob{background:#253232}
 :root[data-phosphor] .touch-stick[data-held] .touch-knob{background:var(--accent)}
+#rush-arena,#rush-stat,main[data-rush] :is(.match-options,#view,#phosphor,#settings,#arena,#touch-stick){display:none}
+main[data-rush] #rush-arena{display:block;position:relative;width:min(100%,calc(var(--play-height)*.625));margin-inline:auto;overflow:hidden}
+#rush-game{aspect-ratio:5/8;outline:none;cursor:none}
+main[data-rush] .top{grid-template-columns:1fr auto auto}
+main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:10px;font-size:12px;color:var(--muted);white-space:nowrap}
+#rush-time{color:var(--ink);font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+@media(max-width:560px){
+  .game-title h1,#rush-stat span{display:none}
+  main[data-rush] .tools{grid-area:1/3}
+  main[data-rush] #rush-stat{margin-right:0}
+  #rush-time{font-size:13px}
+}
+@media(max-width:360px){
+  .tools>button,.settings>summary,.mode-button{width:26px}
+  .tools,.game-title{gap:2px}
+}
+@media(pointer:coarse) and (orientation:landscape) and (max-width:860px){
+  .game-title h1{display:none}
+}
 </style>
 </head>
 <body>
@@ -231,8 +250,11 @@ html[lang="en"] h1{letter-spacing:.02em}
  </svg>
  <header class="top">
   <div class="game-title"><h1>近场</h1>
-    <button id="rope-mode" type="button" aria-label="↗" aria-pressed="false"><svg class="mode-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M7 4h5v5"/></svg><svg class="mode-return" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button>
+   <button id="shoot-mode" class="mode-button" type="button" aria-label="射击模式" title="射击模式" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button>
+   <button id="rope-mode" class="mode-button" type="button" aria-label="绳索模式" title="绳索模式" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#weapon-rope"/></svg></button>
+   <button id="rush-mode" class="mode-button" type="button" aria-label="冲撞模式" title="冲撞模式" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-linejoin="miter" d="M3.5 7.5 8 3l4.5 4.5M3.5 13 8 8.5l4.5 4.5"/></svg></button>
   </div>
+  <div id="rush-stat"><span>用时</span><b id="rush-time">00:00.00</b></div>
   <div class="match-options">
    <details id="rope-weapon" hidden>
     <summary aria-label="武器">
@@ -624,6 +646,15 @@ html[lang="en"] h1{letter-spacing:.02em}
   </div>
  </header>
  <div class="play-area" id="play-area">
+  <section id="rush-arena" aria-label="冲撞模式">
+   <canvas id="rush-game" width="750" height="1200" tabindex="-1" aria-label="冲撞模式"></canvas>
+   <div class="overlay" id="rush-overlay" hidden>
+    <div class="dialog">
+     <div class="dialog-heading"><h2 id="rush-title"></h2><p id="rush-copy"></p></div>
+     <button class="primary" id="rush-continue" type="button">继续</button>
+    </div>
+   </div>
+  </section>
   <section class="arena" id="arena" aria-label="对战区域">
    <div class="performance-history" id="performance-history" hidden>
     <div class="performance-summary performance-summary-cpu"><span id="performance-cpu">CPU — ms</span><span id="performance-cpu-peak"></span></div>
@@ -816,6 +847,7 @@ const BULLET_PAUSE_STEPS=Math.round(1/STEP);
 let state='ready',roundMode,p,enemy,bullets=[],bulletFades=[],activationPreviewFades=[],effects=[],woundParticles=[],damageNumbers=[],damageNumberIds=[0,0],elapsed=0,kills=0,hits=0,intercepts=0,shots=0,enemyDelay=0;
 const WEAPON_MODE_NAMES={rope:'绳枪',hammer:'流星锤','hammer-pass':'穿链流星锤'};
 let previousShootingMap=null,ropeModeSelected=false,ropeWeapon='rope',ropeStiffenRequested=false,ropeDuel=null;
+let rushSelected=false,rushGame=null,restoreRush=false;
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
 let roundWinHealthBonus=0;
@@ -846,6 +878,8 @@ function stick(x=0,y=0,full=1,dead=.15){const d=Math.hypot(x,y),m=clamp((d-dead)
 
 // === 03 · Text and language switching ===
 const ENGLISH={
+ "射击模式":"Shooting","绳索模式":"Rope","冲撞模式":"Rush",
+ "用时":"Time","抵达终点":"Finish","再来一次":"Try again",
  "显示命中伤害数字": "Show hit damage numbers",
  "命中与受击时屏幕震动强度": "Screen shake strength on hits and damage taken",
  "胜场放大生命与伤害数字": "Scale health and damage numbers with wins",
@@ -1103,8 +1137,8 @@ function refreshOverlayText(){
 }
 function updatePauseButton(){
  syncAimCursor();
- const button=$('pause'),paused=state==='paused',running=state==='running';
- button.disabled=!running&&!paused;
+ const button=$('pause'),current=rushSelected?rushGame.mode:state,paused=current==='paused';
+ button.disabled=rushSelected?current==='finished':current!=='running'&&!paused;
  button.title=tr(paused?'继续':'暂停');button.setAttribute('aria-label',button.title);button.setAttribute('data-paused',String(paused));
 }
 function updateSoundButton(){const button=$('sound');button.title=tr(cfg.sound?'声音已开启':'声音已关闭');button.setAttribute('aria-pressed',String(cfg.sound));}
@@ -1136,6 +1170,7 @@ function applyLanguage(){
  }
  refreshPresetStatus();
  refreshInput();refreshOverlayText();updateHud(true);
+ if(rushSelected)rushGame.refresh();
  if(lastAnnouncement)$('announce').textContent=tr(lastAnnouncement.text,lastAnnouncement.values);
  if(lastToast)$('toast').textContent=tr(lastToast.text,lastToast.values);
 }
@@ -1297,6 +1332,7 @@ function resumeExistingAudio(allowMuted=false){
  }catch{}
 }
 function queueAudioPreparation(afterPaint=false){
+ if(rushSelected)return;
  if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
  if(!(window.AudioContext||window.webkitAudioContext))return;
  const rope=isRopeMode(),prepared=rope?ropePierceAudio:impactAudio;
@@ -1337,7 +1373,7 @@ function unlockAudio(allowMuted=false){
  try{
   if(ensureAudioContext()){
    resumeExistingAudio(allowMuted);
-   if(cfg.sound&&isRopeMode()&&ropePierceAudio?.context!==audioCtx)prepareAudioDevice();
+   if(cfg.sound&&!rushSelected&&isRopeMode()&&ropePierceAudio?.context!==audioCtx)prepareAudioDevice();
   }
  }catch{}
  if(cfg.sound){audioPreparation.requested=true;queueAudioPreparation(true);}
@@ -1836,8 +1872,7 @@ function reset(run=false){
  $('rope-map').hidden=!isRopeMode();
  $('mode').hidden=$('mode').disabled=isRopeMode();
  $('rope-difficulty').hidden=!isRopeMode();
- $('rope-mode').setAttribute('aria-pressed',String(isRopeMode()));
- $('rope-mode').setAttribute('aria-label',isRopeMode()?'⊕':'↗');
+ updateModeButtons();
  const weaponMenu=$('rope-weapon');
  weaponMenu.open=false;
  weaponMenu.hidden=!isRopeMode();
@@ -4982,6 +5017,7 @@ function runStartupSlice(deadline){
  else scheduleStartupPreparation();
 }
 function scheduleStartupPreparation(){
+ if(rushSelected)return;
  if(startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||isRopeMode()||document.hidden)return;
  if(typeof window.requestIdleCallback!=='function'&&typeof window.setTimeout!=='function')return;
  if(!startupPreparation.job)startupPreparation.job=createStartupAIJob();
@@ -7202,17 +7238,17 @@ function renderActorPose(actor,slot,alpha){
  pose.hitFlash=actor.hitFlash||0;pose.hitFlashStrength=actor.hitFlashStrength||0;
  return pose;
 }
-function drawMistPuffs(mist,age){
- const alpha=ctx.globalAlpha;
+function drawMistPuffs(mist,age,paint=ctx){
+ const alpha=paint.globalAlpha;
  for(const puff of mist||[]){
   if(age>=puff.life)continue;
   const t=age/puff.life,growth=t*(2-t),radius=puff.radius*(.2+1.15*growth)+puff.expansion*age;
   // Integrate exponential drag directly so drift is independent of frame rate.
   const travel=puff.damping>0?-Math.expm1(-puff.damping*age)/puff.damping:age;
-  ctx.globalAlpha=alpha*(puff.opacity??.22)*(1-t)**1.4;
-  ctx.drawImage(getImpactMistSprite(),(puff.x||0)+puff.vx*travel-radius,(puff.y||0)+puff.vy*travel-radius,radius*2,radius*2);
+  paint.globalAlpha=alpha*(puff.opacity??.22)*(1-t)**1.4;
+  paint.drawImage(getImpactMistSprite(),(puff.x||0)+puff.vx*travel-radius,(puff.y||0)+puff.vy*travel-radius,radius*2,radius*2);
  }
- ctx.globalAlpha=alpha;
+ paint.globalAlpha=alpha;
 }
 function drawMuzzleEffect(e,age,pose=e.actor){
  if(age>=e.life||!pose||pose.shattered)return;
@@ -7257,23 +7293,23 @@ function drawBreakupEffect(e,age=e.age){
   if(cfg.phosphor)drawFragmentHalo(x,y,Math.max(3.5,piece.radius*1.9),e.team,fade*.43);
  }
 }
-function drawLightDust(dust,age,ageOffset=0){
- const alpha=ctx.globalAlpha,composite=ctx.globalCompositeOperation;
+function drawLightDust(dust,age,ageOffset=0,paint=ctx){
+ const alpha=paint.globalAlpha,composite=paint.globalCompositeOperation;
  for(const p of dust||[]){
   const elapsed=Math.max(0,(age??p.age??0)-ageOffset);
   if(elapsed>=p.life)continue;
   const damping=p.damping??3,travel=-Math.expm1(-damping*elapsed)/damping;
   const fade=(p.opacity??1)*(1-clamp(elapsed/p.life,0,1))**.85,x=p.x+p.vx*travel-p.radius,y=p.y+p.vy*travel-p.radius,image=getLightDustSprite(p.colorIndex);
-  ctx.globalAlpha=alpha*.3*fade;
-  ctx.drawImage(image,x,y,p.radius*2,p.radius*2);
+  paint.globalAlpha=alpha*.3*fade;
+  paint.drawImage(image,x,y,p.radius*2,p.radius*2);
   const distance=Math.abs(elapsed-p.flareAt)/p.flareWidth;
   const pulse=distance<1?((1+Math.cos(Math.PI*distance))*.5)**(p.flareSharpness??1):0;
   if(pulse>0){
-   ctx.globalCompositeOperation='lighter';ctx.globalAlpha=alpha*Math.min(1,(p.flareStrength??.8)*pulse*fade);
-   ctx.drawImage(image,x,y,p.radius*2,p.radius*2);ctx.globalCompositeOperation=composite;
+   paint.globalCompositeOperation='lighter';paint.globalAlpha=alpha*Math.min(1,(p.flareStrength??.8)*pulse*fade);
+   paint.drawImage(image,x,y,p.radius*2,p.radius*2);paint.globalCompositeOperation=composite;
   }
  }
- ctx.globalAlpha=alpha;ctx.globalCompositeOperation=composite;
+ paint.globalAlpha=alpha;paint.globalCompositeOperation=composite;
 }
 function drawImpactEffect(e,age=e.age){
  const brightness=ctx.globalAlpha,team=e.bulletTeam===1?1:0;
@@ -7729,6 +7765,7 @@ function updatePerformanceMonitor(now,cpu){
 }
 document.addEventListener('visibilitychange',resetPerformanceMonitor);
 function frame(now){
+ if(rushSelected){rushGame.frame(now);requestAnimationFrame(frame);return;}
  const frameStarted=cfg.showPerformanceMonitor?performance.now():null;
  monitorProfiling=frameStarted!==null;
  if(monitorProfiling)monitorFrameCosts.fill(0);
@@ -7924,6 +7961,7 @@ document.addEventListener('focusin',e=>{
  if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(e.target.tagName)){keys.clear();hammerRetractRequested=false;}
 });
 window.addEventListener('keydown',e=>{
+ if(rushSelected){rushGame.keydown(e);return;}
  if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(document.activeElement?.tagName))return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
  if(e.repeat&&['Space','Escape','KeyP','KeyR','Enter'].includes(e.code))return;
@@ -7950,12 +7988,14 @@ window.addEventListener('keydown',e=>{
  }
  if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){moveSource='keyboard';keys.add(e.code);refreshInput();}
 });
-window.addEventListener('keyup',e=>keys.delete(e.code));
+window.addEventListener('keyup',e=>{if(rushSelected)rushGame.keyup(e);else keys.delete(e.code);});
 document.addEventListener('visibilitychange',()=>{
+ if(rushSelected){if(document.hidden)rushGame.loseFocus();return;}
  if(document.hidden){cancelAudioPreparation();pause(true);}
  else{scheduleStartupPreparation();queueAudioPreparation(state!=='ready');}
 });
 window.addEventListener('blur',()=>{
+ if(rushSelected){rushGame.loseFocus();return;}
  keys.clear();mouse.down=mouse.rightDown=hammerRetractRequested=false;cancelFireEvents('mouse');cancelFireEvents('anchorHammerBody');
  // Mobile fullscreen UI can take focus while the game is still visible.
  if(!document.hidden&&document.fullscreenElement===playArea&&gamePage.hasAttribute('data-touch'))return;
@@ -7969,12 +8009,17 @@ $('overlay').addEventListener('click',e=>{
 window.addEventListener('gamepadconnected',e=>{if(e.gamepad.mapping==='standard')toast('手柄已连接');else toast('无法识别此手柄的按键，请使用键盘和鼠标。');});
 window.addEventListener('gamepaddisconnected',e=>{if(e.gamepad.index===gamepadIndex)losePad();});
 for(const [id,action] of [['start',startOrResume],['restart',()=>reset(true)],['pause',togglePause]])$(id).addEventListener('click',e=>{
+ if(rushSelected){
+  if(id==='restart')rushGame.reset();else rushGame.pause();
+  $(id).blur();return;
+ }
  action();$(id).blur();
  if(e.isTrusted&&state==='running')unlockAudio();
  if(aimSource!=='touch'&&e.pointerType!=='touch'&&!e.sourceCapabilities?.firesTouchEvents)captureMouse();
 });
 // Touch browsers may allow playback on pointer release before the click.
 for(const id of ['start','restart','pause','sound'])$(id).addEventListener('pointerup',e=>{
+ if(rushSelected)return;
  if(e.pointerType!=='touch')return;
  showTouchControls();
  if(e.isTrusted&&(id!=='sound'||!cfg.sound))unlockAudio(id==='sound');
@@ -7992,6 +8037,687 @@ $('view').addEventListener('click',e=>{
  if(state==='running')$('view').blur();
  if(e.isTrusted&&aimSource==='mouse')captureMouse();
 });
+// Rush keeps its course and input state separate from the two duel modes.
+function createRushGame(){
+ const canvas=$('rush-game'),ctx=canvas.getContext('2d',{alpha:false});
+ const W=1200,H=750,HALF=315,FINISH=9000,STEP=1/240,TAU=2*Math.PI;
+ const C={bg:'#20282a',edge:'#414f50',reflect:'#687e83',blocked:'#1e2628',player:'#b2ceca',enemy:'#d2b49b'};
+ const clamp=(x,a,b)=>Math.max(a,Math.min(x,b)),visualRandom=Math.random;
+ const {sin,cos,hypot,abs}=Math;
+ const keys=new Set(),unreadPresses=new Map(),taps=new Map();
+ let stick=null;
+ let player,bodies,effects,camera,prevCamera,cameraSpeed,time,mode,previousMode,carry=0,last=0;
+ let dirty=true,lastHit=-1,padX=0,padY=0;
+ const FORWARD_SPEED=335,PLAYER_SCREEN_X=300,WAKE_MARGIN=24;
+ const CAMERA_OMEGA=8,MAX_CAMERA_LAG=150;
+ const PLAYER_RADIUS=16,PLAYER_DENSITY=2.25;
+ const BARS=false,MAX_ENEMIES=48;
+ const RESTITUTION=1,MAX_COAST=.8;
+ const pending=[];
+ let nextEnemy=0;
+ const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ let hitAt=-1,holdUntil=-1,kickX=0,kickY=0,crackBuffer=null;
+ function clock(t){
+  if(!Number.isFinite(t))return '--:--.--';
+  const n=Math.floor(t*100),two=v=>String(v).padStart(2,'0');
+  return two(Math.floor(n/6000))+':'+two(Math.floor(n/100)%60)+'.'+two(n%100);
+ }
+
+ // h is the distance from the centre to a capsule's end-cap centre. A disc has h=0.
+ function body(x,y,r,vx,vy,h=0,angle=0,spin=0,density=1){
+  const m=density*(h ? (4*h*r+Math.PI*r*r)/(Math.PI*22**2) : (r/22)**2);
+  return {x,y,r,vx,vy,h,angle,spin,im:1/m,ii:h?3/(m*(h+r)**2):0,
+   reach:r+h,hot:0,mark:-Infinity,coast:0,passed:false,px:x,py:y,pa:angle};
+ }
+ // Speed and acceleration are independent of mass. Radius still shows how
+ // hard a disc is to displace. All profiles use the same pursuit rule.
+ const runner  ={speed:595,accel:245};
+ const tracker ={speed:365,accel:1530};
+ const glider  ={speed:350,accel:195};
+ const chaser  ={speed:500,accel:890};
+ const cutter  ={speed:480,accel:340};
+
+ function buildCourse(){
+  player=body(0,0,PLAYER_RADIUS,0,0,0,0,0,PLAYER_DENSITY);
+  player.driveX=player.driveY=0;
+  bodies=[player];pending.length=0;nextEnemy=0;
+  // Positions and motion use separate streams so tuning a speed doesn't
+  // reshuffle the course. Restarting reproduces the same run.
+  function stream(seed){
+   return ()=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+   };
+  }
+  const layout=stream(317),motion=stream(9137);
+  const spots=[];
+  // [nominal distance in metres, transverse position, radius].
+  // Leave open space beside the larger discs and between local groups.
+  const fixed=[
+   [8,0,14],[21,-182,17],[26,125,15],[41,76,23],
+   [54,-156,27],[63,115,22],[67,206,31],[79,-55,34],[92,-203,25],
+   [102,164,32],[106,-86,23],[115,-182,38],[117,10,26],
+   [129,127,30],[139,-48,32],[142,-140,24],[147,229,27],
+   [154,48,42],[157,175,25],[166,-227,30],[171,-88,36],
+   [176,157,24],[185,212,34],[188,50,29],[195,-146,40],
+   [201,116,31],[204,-44,27],[211,-201,43],[213,-90,26],
+   [219,81,35],[223,243,30],[231,-81,36],[232,133,26],
+   [238,209,45],[241,-170,32],[246,-66,29],[249,69,25],
+   [254,182,37],[256,61,28],[259,-189,41],[263,-16,33],
+   [269,-127,30],[270,192,48],[274,73,26],[279,-213,39],
+   [282,-80,31],[286,155,35],[291,21,44],[293,-171,27],
+   [296,228,33],[299,-75,38]
+  ];
+  for(const [m,y,r] of fixed)spots.push({x:m*30,y,r});
+
+  // Some fillers sit near an existing disc. The rest can land anywhere,
+  // including on the quiet side of a group or in a gap between groups.
+  function fill(start,end,medium,small){
+   const lo=start*30,hi=end*30;
+   const neighbours=spots.filter(p=>p.x>=lo&&p.x<hi);
+   for(let i=0;i<medium+small;i++){
+    const r=i<medium?22+Math.floor(layout()*7):11+Math.floor(layout()*11);
+    const nearby=layout()<.34?neighbours[Math.floor(layout()*neighbours.length)]:null;
+    const edge=HALF-r-12;
+    let best,bestGap=-Infinity;
+    for(let attempt=0;attempt<48;attempt++){
+     let x,y;
+     if(nearby&&attempt<8){
+      const angle=layout()*TAU,d=nearby.r+r+20+layout()*128;
+      x=nearby.x+cos(angle)*d*1.35;
+      y=nearby.y+sin(angle)*d;
+      if(x<lo||x>=hi||abs(y)>edge)continue;
+     }else{
+      x=lo+layout()*(hi-lo);
+      y=(2*layout()-1)*edge;
+     }
+     let gap=Infinity;
+     for(const other of spots){
+      if(abs(x-other.x)>200)continue;
+      gap=Math.min(gap,hypot(x-other.x,y-other.y)-r-other.r);
+      if(gap<=bestGap)break;
+     }
+     if(gap>bestGap){best={x,y,r};bestGap=gap;}
+     if(gap>=14)break;
+    }
+    spots.push(best);neighbours.push(best);
+   }
+  }
+  fill(31,50,0,3);
+  fill(50,100,3,9);
+  fill(100,150,6,16);
+  fill(150,200,10,21);
+  fill(200,250,13,21);
+  fill(250,300,18,23);
+
+  const profiles=[runner,tracker,glider,chaser,cutter];
+  for(const {x,y,r} of spots){
+   const progress=clamp(x/FINISH,0,1),pace=.72+.52*progress;
+   // A common reference speed avoids synchronising the actual arrivals.
+   const reference=450*pace;
+   const range=W-PLAYER_SCREEN_X+WAKE_MARGIN;
+   const travel=Math.min(x/FORWARD_SPEED,range/(FORWARD_SPEED+reference));
+   const origin=x+travel*reference;
+   const fastWeight=r>=22?clamp((progress-.5)*.95,0,.46):0;
+   let profile=motion()<fastWeight?runner:profiles[Math.floor(motion()*profiles.length)];
+   if(x<900)profile=glider;
+   const speed=profile.speed*pace*(.91+.18*motion());
+   const launch=speed*(.69+.31*motion());
+   let angle=(motion()-.5)*1.24;
+   if(abs(y)>210&&y*angle>0)angle=-angle;
+   const b=body(origin,y,r,-cos(angle)*launch,sin(angle)*launch);
+   b.chaseSpeed=speed;
+   b.acceleration=profile.accel*(.42+1.08*progress);
+   pending.push(b);
+  }
+
+  if(BARS)placeBars();
+  pending.sort((a,b)=>(a.x-a.reach)-(b.x-b.reach));
+  wakeEnemies();
+ }
+
+ // The optional bars retain their original placements.
+ function placeBars(){
+  const bar=(x,y,h,degrees,spin=0,vx=0,vy=0)=>{
+   pending.push(body(x,y,11,vx*2.2-112,vy*1.7,h,degrees*Math.PI/180,spin*1.85));
+  };
+  bar(580,-167,96,-33,.53);
+  bar(715,153,113,54,-.58,-36);
+  for(let i=0;i<8;i++){
+   const x=1200+i*930,s=i%2?-1:1;
+   const rod=(dx,y,h,deg,w,vx=0,vy=0)=>bar(x+dx,s*y,h,s*deg,s*w,vx,s*vy);
+   switch(i%4){
+    case 0:
+     rod(511,-20,155,73,-.84,-42);
+     break;
+    case 1:
+     rod(50,165,116,-32,-1.13);rod(200,-150,118,36,1.1);
+     rod(534,0,175,88,.43,-32);
+     rod(821,-105,89,92,-1.55);
+     break;
+    case 3:
+     rod(195,-154,116,8,1.15,-46,45);rod(263,172,111,-8,-1.21,-60,-46);
+     rod(645,-30,139,-69,1.15,-25);
+   }
+  }
+  bar(8690,0,184,80,-1,-50);
+ }
+ function wakeEnemies(){
+  // Keep the original approach distance, even while the camera trails the player.
+  const wakeAt=Math.max(camera,player.x-PLAYER_SCREEN_X)+W+WAKE_MARGIN;
+  while(nextEnemy<pending.length&&bodies.length<MAX_ENEMIES+1){
+   const b=pending[nextEnemy];
+   if(b.x-b.reach>wakeAt)break;
+   bodies.push(b);nextEnemy++;
+  }
+ }
+ function pursue(b,dt){
+  if(b.h||b.passed)return;
+  if(b.x<player.x){b.passed=true;return;}
+  if(b.coast>0){b.coast-=dt;return;}
+  const dx=player.x-b.x,dy=player.y-b.y;
+  const distance=Math.sqrt(dx*dx+dy*dy);
+  if(distance<.001)return;
+  // Move toward the desired velocity without overshooting it.
+  const dvx=dx*b.chaseSpeed/distance-b.vx,dvy=dy*b.chaseSpeed/distance-b.vy;
+  const k=Math.min(1,b.acceleration*dt/Math.max(.001,Math.sqrt(dvx*dvx+dvy*dvy)));
+  b.vx+=dvx*k;b.vy+=dvy*k;
+ }
+
+ function tone(from,to,volume,length,delay=0){
+  if(!cfg.sound||audioCtx?.state!=='running')return;
+  const t=audioCtx.currentTime+delay,osc=audioCtx.createOscillator(),gain=audioCtx.createGain();
+  osc.frequency.setValueAtTime(from,t);osc.frequency.exponentialRampToValueAtTime(to,t+length);
+  gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(volume,t+.003);
+  gain.gain.exponentialRampToValueAtTime(.0001,t+length);
+  osc.connect(gain);gain.connect(audioCtx.destination);osc.start(t);osc.stop(t+length+.01);
+ }
+ function impactSound(power,bar){
+  if(!cfg.sound||audioCtx?.state!=='running')return;
+  // A short, filtered crack above a descending low-frequency thump.
+  if(!crackBuffer){
+   crackBuffer=audioCtx.createBuffer(1,Math.ceil(audioCtx.sampleRate*.06),audioCtx.sampleRate);
+   const data=crackBuffer.getChannelData(0);
+   for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(1-i/data.length)**3;
+  }
+  const t=audioCtx.currentTime,noise=audioCtx.createBufferSource(),filter=audioCtx.createBiquadFilter(),gain=audioCtx.createGain();
+  noise.buffer=crackBuffer;filter.type='lowpass';filter.frequency.value=bar?4200:2600;
+  gain.gain.value=.135*power;
+  noise.connect(filter);filter.connect(gain);gain.connect(audioCtx.destination);noise.start(t);
+  tone(198,48,.21*power,.21);
+  tone(95,42,.14*power,.29,.012);
+  tone(bar?1040:570,143,.063*power,bar ? .11 : .056);
+ }
+ function playerImpact(nx,ny,power,bar){
+  if(time-hitAt<.075)return;
+  impactSound(power,bar);
+  if(power<.53)return;
+  hitAt=time;
+  const strength=clamp((power-.45)/.95,0,1);
+  holdUntil=time+.012+.027*strength;
+  kickX=-nx*strength*7;kickY=-ny*strength*7;
+ }
+ function scatter(x,y,angle,power,vx,vy,main){
+  // Leave the remaining effect slots for impacts involving the player.
+  if(!main&&effects.length>=10)return;
+  const fragments=[],dust=[],mist=[],rand=Math.random;
+  const n=Math.ceil((main?34:9)*power);
+  for(let i=0;i<n;i++){
+   const dir=angle+(rand()<.5?1:-1)*(1.55+1.9*(rand()-.5)),speed=(main?135+rand()*420:65+rand()*245)*power;
+   const dx=cos(dir)*speed,dy=sin(dir)*speed;
+   fragments.push({vx:vx+dx,vy:vy+dy,spin:(rand()-rand())*30,angle:rand()*TAU,
+    color:randomImpactColor(),life:.35+rand()*.45,vertices:IMPACT_SHAPES[Math.floor(rand()*IMPACT_SHAPES.length)]});
+   dust.push({x:0,y:0,vx:vx+dx*.65,vy:vy+dy*.65,radius:1.6+rand()*1.8,colorIndex:Math.floor(rand()*IMPACT_COLORS.length),
+    life:.45+rand()*.36,damping:1+rand()*3,flareAt:.06+rand()*.29,flareWidth:.02+rand()*.06});
+  }
+  for(let i=0;i<4;i++)mist.push({vx:vx+rand()*80-40,vy:vy+rand()*80-40,radius:6+rand()*5,expansion:28,damping:5,life:.3+rand()*.2});
+  effects.push({x,y,age:0,power,fragments,dust,mist,main});
+  if(effects.length>18)effects.shift();
+ }
+
+ // Each cell spans at least the largest diameter. Insert after querying so
+ // each candidate pair is visited once, with the player always first.
+ const CELL=BARS?400:96,STRIDE=32,ROWS=16;
+ const heads=new Int16Array(STRIDE*ROWS),links=new Int16Array(MAX_ENEMIES+1);
+ function solveContacts(){
+  heads.fill(-1);
+  for(let i=0;i<bodies.length;i++){
+   const b=bodies[i],x=Math.floor(b.x/CELL),y=Math.floor(b.y/CELL);
+   for(let row=y-1;row<=y+1;row++){
+    const base=(row&(ROWS-1))*STRIDE;
+    for(let col=x-1;col<=x+1;col++){
+     const bucket=base+(col&(STRIDE-1));
+     for(let j=heads[bucket];j!==-1;j=links[j])resolve(bodies[j],b);
+    }
+   }
+   const bucket=(y&(ROWS-1))*STRIDE+(x&(STRIDE-1));
+   links[i]=heads[bucket];heads[bucket]=i;
+  }
+ }
+ // Closest points on two finite centre segments, including the disc limits.
+ function resolve(a,b){
+  const dx=b.x-a.x,dy=b.y-a.y,limit=a.reach+b.reach;
+  if(abs(dx)>limit||abs(dy)>limit||dx*dx+dy*dy>limit*limit)return;
+  const ux=cos(a.angle),uy=sin(a.angle),vx=cos(b.angle),vy=sin(b.angle);
+  const du=dx*ux+dy*uy,dv=dx*vx+dy*vy,dot=ux*vx+uy*vy;
+  let s=0,t=0;
+  if(a.h&&b.h){
+   const det=1-dot*dot;
+   s=det>1e-8?clamp((du-dot*dv)/det,-a.h,a.h):0;
+   t=clamp(s*dot-dv,-b.h,b.h);
+   s=clamp(du+t*dot,-a.h,a.h);
+  }else if(a.h)s=clamp(du,-a.h,a.h);
+  else if(b.h)t=clamp(-dv,-b.h,b.h);
+  const ax=s*ux,ay=s*uy,bx=t*vx,by=t*vy;
+  const rx=dx+bx-ax,ry=dy+by-ay,rr=a.r+b.r,d2=rx*rx+ry*ry;
+  if(d2>=rr*rr)return;
+  const d=Math.sqrt(d2);
+  let nx,ny;
+  if(d>.00001){nx=rx/d;ny=ry/d;}
+  else{
+   nx=b.h?-vy:-uy;ny=b.h?vx:ux;
+   if(nx*dx+ny*dy<0){nx=-nx;ny=-ny;}
+  }
+  const main=a===player,ia=a.im,ib=b.im;
+  const ra=ax*ny-ay*nx,rb=bx*ny-by*nx;
+  const closing=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny+a.spin*ra-b.spin*rb;
+  const correction=Math.max(0,rr-d-.015)*.82/(ia+ib);
+  a.x-=nx*correction*ia;a.y-=ny*correction*ia;
+  b.x+=nx*correction*ib;b.y+=ny*correction*ib;
+  if(closing<=0)return;
+  const j=(1+RESTITUTION)*closing/(ia+ib+ra*ra*a.ii+rb*rb*b.ii);
+  a.vx-=nx*j*ia;a.vy-=ny*j*ia;a.spin-=ra*j*a.ii;
+  b.vx+=nx*j*ib;b.vy+=ny*j*ib;b.spin+=rb*j*b.ii;
+  // Impulse times inverse mass gives each disc's own change in velocity.
+  // A glancing follow-up cannot shorten an existing coast.
+  b.coast=Math.max(b.coast,Math.min(MAX_COAST,j*ib/1500));
+  if(!main)a.coast=Math.max(a.coast,Math.min(MAX_COAST,j*ia/1500));
+  if(main||time-a.mark<2||time-b.mark<2){
+   if(main)b.mark=time;
+   else a.mark=b.mark=Math.max(a.mark,b.mark);
+  }
+  if(closing<(main?85:230)||a.x<camera-50||a.x>camera+W+50)return;
+  const weight=Math.min(1,b.r/21);
+  const power=main?clamp(closing*weight/630,.22,1.45):clamp(closing/900,.22,.85);
+  a.hot=b.hot=power;
+  scatter(a.x+ax+nx*a.r,a.y+ay+ny*a.r,Math.atan2(ny,nx),power,(a.vx+b.vx)*.21,(a.vy+b.vy)*.21,main);
+  if(main){
+   lastHit=time;
+   playerImpact(nx,ny,power,b.h>0);
+  }else if(time-lastHit>.09){
+   lastHit=time;
+   tone(155,43,.024*power,.16);
+  }
+ }
+
+ function steer(dt){
+  // Consume short presses on movement steps, even when both events arrived
+  // between frames or while the world was held at a collision.
+  const down=(key,arrow)=>Number(keys.has(key)||keys.has(arrow)||taps.has(key)||taps.has(arrow));
+  const x=down('KeyW','ArrowUp')-down('KeyS','ArrowDown')-padY-(stick?.dy||0)/55;
+  const y=down('KeyD','ArrowRight')-down('KeyA','ArrowLeft')+padX+(stick?.dx||0)/55;
+  unreadPresses.clear();
+  for(const [key,left] of taps){
+   if(left<=dt)taps.delete(key);else taps.set(key,left-dt);
+  }
+  const norm=hypot(x,y),p=player;
+  // Replace input velocity immediately. Only collision impulses carry over.
+  const decay=Math.exp(-dt*14);
+  const knockX=(p.vx-p.driveX)*decay,knockY=(p.vy-p.driveY)*decay;
+  const scale=norm<.08?0:1/Math.max(1,norm);
+  p.driveX=x*FORWARD_SPEED*scale;p.driveY=y*395*scale;
+  p.vx=p.driveX+knockX;p.vy=p.driveY+knockY;
+ }
+ function confine(){
+  const p=player,edge=HALF-p.r;
+  if(abs(p.y)>edge){
+   p.y=Math.sign(p.y)*edge;
+   // Holding a direction against a wall must not create artificial recoil.
+   if(p.y*p.driveY>0){p.vy-=p.driveY;p.driveY=0;}
+   if(p.y*p.vy>0)p.vy*=-.46;
+  }
+  if(p.x<-195){
+   p.x=-195;
+   if(p.driveX<0){p.vx-=p.driveX;p.driveX=0;}
+   if(p.vx<0)p.vx*=-.48;
+  }
+ }
+ function tick(){
+  const dt=STEP;
+  time+=dt;
+  for(const e of effects)e.age+=dt;
+  effects=effects.filter(e=>e.age<.84);
+  // Keep the race clock and debris moving during the brief contact hold.
+  if(time<holdUntil)return;
+  steer(dt);
+  wakeEnemies();
+  for(const b of bodies){
+   b.px=b.x;b.py=b.y;b.pa=b.angle;
+   if(b!==player){
+    pursue(b,dt);
+    const drag=Math.exp(-dt*.062);
+    b.vx*=drag;b.vy*=drag;b.spin*=Math.exp(-dt*.14);
+    b.angle+=b.spin*dt;
+   }
+   b.x+=b.vx*dt;b.y+=b.vy*dt;
+   b.hot=Math.max(0,b.hot-dt*6.8);
+  }
+  for(let k=0;k<3;k++){
+   solveContacts();
+   confine();
+  }
+  let count=1;
+  for(const b of bodies){
+   const speed=hypot(b.vx,b.vy),max=b===player?1200:1640;
+   if(speed>max){b.vx*=max/speed;b.vy*=max/speed;}
+   b.spin=clamp(b.spin,-11,11);
+   if(b===player)continue;
+   if(b.x<player.x)b.passed=true;
+   if(abs(b.y)>HALF||b.x+b.reach<camera-32||b.x-b.reach>FINISH+W){
+    if(abs(b.y)>HALF&&b.x>camera-b.reach&&b.x<camera+W+b.reach){
+     scatter(b.x,Math.sign(b.y)*HALF,-Math.sign(b.y)*Math.PI/2,.83,b.vx*.12,b.vy*.12,time-b.mark<2);
+    }
+   }else bodies[count++]=b;
+  }
+  bodies.length=count;
+  if(player.x>=FINISH){
+   time-=dt*(player.x-FINISH)/Math.max(.001,player.x-player.px);
+   player.x=FINISH;finish();
+  }
+  // A critically damped spring follows the disc, with about 0.25 s of lag at steady speed.
+  prevCamera=camera;
+  const target=player.x-PLAYER_SCREEN_X;
+  cameraSpeed+=(CAMERA_OMEGA**2*(target-camera)-2*CAMERA_OMEGA*cameraSpeed)*dt;
+  camera=clamp(camera+cameraSpeed*dt,target-MAX_CAMERA_LAG,target+MAX_CAMERA_LAG);
+ }
+
+ function line(x1,y1,x2,y2,color,width=1){
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
+  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();
+ }
+ function circle(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,TAU);}
+ function label(text,x,y,size,color,align='center'){
+  ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='middle';
+  ctx.font=size+'px "Segoe UI","Microsoft YaHei",sans-serif';ctx.fillText(text,x,y);
+ }
+ function floor(cam){
+  ctx.fillStyle='#1a2022';ctx.fillRect(cam-10,-H/2-10,W+20,H+20);
+  ctx.fillStyle=C.bg;ctx.fillRect(cam-10,-HALF,W+20,HALF*2);
+  ctx.beginPath();
+  for(let x=Math.floor((cam-10)/60)*60;x<=cam+W+10;x+=60){
+   for(let y=-300;y<=300;y+=60){
+    ctx.moveTo(x+1.15,y);ctx.arc(x,y,1.15,0,TAU);
+   }
+  }
+  ctx.fillStyle='rgba(160,181,177,.24)';ctx.fill();
+  for(const side of [-HALF,HALF])line(cam-10,side,cam+W+10,side,'#536462',2);
+  if(cam<=4)line(0,-HALF,0,HALF,C.player,4);
+  if(cam+W>=FINISH-4)line(FINISH,-HALF,FINISH,HALF,C.player,4);
+ }
+ function drawDistance(cam,playerX){
+  const unit=FINISH/300,margin=(H/2-HALF)/2;
+  const playerY=W-(playerX-cam);
+  const distance=Math.floor(clamp(playerX/unit,0,300));
+  for(let m=0;m<=300;m+=10){
+   const y=W+cam-m*unit;
+   if(y<-12||y>W+12)continue;
+   const color=m===0||m===300?C.player:'#899c99';
+   label(m,margin,y,19,color);
+  }
+  label(distance,H-margin,playerY,20,C.player);
+ }
+ function drawBody(b,alpha){
+  const x=b.px+(b.x-b.px)*alpha,y=b.py+(b.y-b.py)*alpha;
+  const hero=b===player,r=b.r;
+  ctx.save();ctx.translate(x,y);
+  if(b.h){
+   ctx.rotate(b.pa+(b.angle-b.pa)*alpha);
+   ctx.lineCap='round';
+   line(-b.h,0,b.h,0,C.reflect,r*2);
+   if(b.hot){ctx.globalAlpha=b.hot*.45;line(-b.h,0,b.h,0,'#e2eeee',r*2);ctx.globalAlpha=1;}
+   for(const sign of [-1,1]){
+    circle(sign*b.h,0,3.3);ctx.fillStyle='#455a60';ctx.fill();
+    line(sign*(b.h-12),-6,sign*(b.h-12),6,'#91a5a7',1.5);
+   }
+  }else{
+   ctx.drawImage(getActorTintSprite(hero?0:1),-r,-r,r*2,r*2);
+   if(b.hot>0){
+    ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,b.hot);
+    ctx.drawImage(getActorTintSprite(hero?0:1,true),-r,-r,r*2,r*2);
+    ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+   }
+  }
+  ctx.restore();
+ }
+ function drawEffect(e){
+  const t=e.age;
+  ctx.save();ctx.translate(e.x,e.y);drawMistPuffs(e.mist,t,ctx);
+  for(const p of e.fragments){
+   if(t>p.life)continue;
+   const a=p.angle+t*p.spin,x=t*p.vx,y=t*p.vy,v=p.vertices;
+   if(e.main&&t<.14){
+    const span=Math.min(.029,t);
+    ctx.globalAlpha=.86*(1-t/.14);
+    line(x-p.vx*span,y-p.vy*span,x,y,p.color,1.6);
+   }
+   ctx.globalAlpha=1-t/p.life;ctx.fillStyle=p.color;ctx.beginPath();
+   for(let i=0;i<v.length;i+=2){
+    const u=x+cos(a)*v[i]-sin(a)*v[i+1],w=y+sin(a)*v[i]+cos(a)*v[i+1];
+    if(i)ctx.lineTo(u,w);else ctx.moveTo(u,w);
+   }
+   ctx.closePath();ctx.fill();
+  }
+  ctx.globalAlpha=1;drawLightDust(e.dust,t,0,ctx);
+  if(t<.065){
+   ctx.globalCompositeOperation='lighter';ctx.globalAlpha=.85*(1-t/.065)**2;
+   const r=e.power*(e.main?46:22);ctx.drawImage(getLightDustSprite(5),-r,-r,2*r,2*r);
+  }
+  ctx.restore();
+ }
+ function render(alpha){
+  if(time<holdUntil)alpha=1;
+  const cam=prevCamera+(camera-prevCamera)*alpha;
+  const playerX=player.px+(player.x-player.px)*alpha;
+  ctx.setTransform(canvas.width/H,0,0,canvas.height/W,0,0);
+  const age=time-hitAt;
+  const kick=age<.145&&!reducedMotion.matches ? Math.cos(age*83)*(1-age/.145)**2 : 0;
+  // Rotate only the course. Impacts and camera kick follow the same axes.
+  ctx.save();ctx.translate(H/2,W);ctx.rotate(-Math.PI/2);
+  ctx.translate(-cam+kickX*kick,kickY*kick);floor(cam);
+  for(const b of bodies){
+   if(b===player||b.x+b.reach<cam||b.x-b.reach>cam+W)continue;
+   drawBody(b,alpha);
+  }
+  drawBody(player,alpha);
+  for(const e of effects)drawEffect(e);
+  ctx.restore();
+  drawDistance(cam,playerX);
+  if(stick){
+   const s=stick;
+   circle(s.x,s.y,55);ctx.fillStyle='#242c2ea6';ctx.fill();ctx.strokeStyle='#667875';ctx.lineWidth=2;ctx.stroke();
+   const k=Math.min(1,55/Math.max(1,hypot(s.dx,s.dy)));
+   circle(s.x+s.dx*k,s.y+s.dy*k,17);ctx.fillStyle=C.player;ctx.fill();
+  }
+  $('rush-time').textContent=clock(time);
+  if(document.fullscreenElement)label(clock(time),H/2,29,16,C.player);
+ }
+
+ function clearControls(){
+  // Physical key state survives a local restart or pause until keyup.
+  unreadPresses.clear();taps.clear();stick=null;padX=padY=0;
+ }
+ function reset(){
+  dirty=true;
+  clearControls();mode='ready';time=carry=0;prevCamera=camera=-PLAYER_SCREEN_X;cameraSpeed=0;lastHit=-1;
+  hitAt=holdUntil=-1;kickX=kickY=0;
+  effects=[];buildCourse();
+  refresh();
+  last=performance.now();
+  if(keys.size)begin();
+ }
+ function begin(){
+  if(mode!=='ready')return;
+  mode='running';last=performance.now();carry=0;
+ }
+ function refresh(){
+  const finished=mode==='finished',overlay=$('rush-overlay');
+  updatePauseButton();
+  overlay.hidden=!finished&&mode!=='paused';
+  if(overlay.hidden)return;
+  overlay.dataset.state=mode;
+  $('rush-title').textContent=tr(finished?'抵达终点':'已暂停');
+  $('rush-copy').hidden=!finished;
+  $('rush-copy').textContent=finished?tr('用时')+'  '+clock(time):'';
+  $('rush-continue').textContent=tr(finished?'再来一次':'继续');
+ }
+ function pause(){
+  if(mode==='finished')return;
+  if(mode==='paused'){
+   mode=previousMode;last=performance.now();
+   if(keys.size)begin();
+  }else{
+   previousMode=mode;mode='paused';clearControls();
+  }
+  dirty=true;refresh();
+ }
+ function finish(){
+  mode='finished';clearControls();refresh();
+ }
+ $('rush-continue').addEventListener('click',()=>{
+  unlockAudio();
+  if(mode==='finished')reset();else pause();
+  canvas.focus({preventScroll:true});
+ });
+ const movement=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
+ const opposite={KeyW:'KeyS',KeyS:'KeyW',KeyA:'KeyD',KeyD:'KeyA',
+  ArrowUp:'ArrowDown',ArrowDown:'ArrowUp',ArrowLeft:'ArrowRight',ArrowRight:'ArrowLeft'};
+ function keydown(e){
+  if(e.code==='Space'&&e.target.closest?.('button'))return;
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+  const key=e.code;
+  if(movement.has(key)){
+   e.preventDefault();
+   if(!keys.has(key)){
+    keys.add(key);
+    if(mode==='ready'||mode==='running'){
+     unreadPresses.set(key,e.timeStamp);
+     taps.delete(key);taps.delete(opposite[key]);
+     begin();
+    }
+   }
+   if(!e.repeat)unlockAudio();
+   return;
+  }
+  if(key==='Space')e.preventDefault();
+  if(e.repeat)return;
+  unlockAudio();
+  if(key==='KeyR')reset();
+  else if(key==='Space'||key==='KeyP'){if(mode==='finished')reset();else pause();}
+  else if(key==='Escape'&&!document.fullscreenElement&&mode==='running')pause();
+  else if(key==='KeyM')$('sound').click();
+  else if(key==='KeyF')$('fullscreen').click();
+ }
+ function keyup(e){
+  const key=e.code;
+  keys.delete(key);
+  if(unreadPresses.has(key)){
+   const duration=(e.timeStamp-unreadPresses.get(key))/1000;
+   unreadPresses.delete(key);
+   if(mode==='running'&&!keys.has(opposite[key]))taps.set(key,clamp(duration,STEP,.04));
+  }
+ }
+ function loseFocus(){
+  keys.clear();clearControls();if(mode==='running')pause();
+ }
+ function point(e){
+  dirty=true;
+  const rect=canvas.getBoundingClientRect();
+  return {x:(e.clientX-rect.left)*H/rect.width,y:(e.clientY-rect.top)*W/rect.height};
+ }
+ canvas.addEventListener('pointerdown',e=>{
+  canvas.focus({preventScroll:true});
+  if(e.pointerType==='mouse'){
+   if(e.button===0&&mode==='running')pause();
+   return;
+  }
+  if(stick)return;
+  unlockAudio();
+  const p=point(e);
+  canvas.setPointerCapture(e.pointerId);
+  stick={id:e.pointerId,...p,dx:0,dy:0,moved:false};
+ });
+ canvas.addEventListener('pointermove',e=>{
+  if(e.pointerId!==stick?.id)return;
+  const p=point(e);
+  stick.dx=p.x-stick.x;stick.dy=p.y-stick.y;
+  if(hypot(stick.dx,stick.dy)>5){stick.moved=true;begin();}
+ });
+ for(const event of ['pointerup','pointercancel','lostpointercapture']){
+  canvas.addEventListener(event,e=>{
+   if(e.pointerId!==stick?.id)return;
+   const tap=event==='pointerup'&&!stick.moved;
+   stick=null;dirty=true;
+   if(tap&&mode==='running')pause();
+  });
+ }
+ function readPad(){
+  padX=padY=0;
+  if(keys.size||taps.size||!navigator.getGamepads||!document.hasFocus())return;
+  let pads;
+  try{pads=navigator.getGamepads();}catch{return;}
+  for(const pad of pads){
+   if(!pad||pad.axes.length<2)continue;
+   const [x,y]=pad.axes,norm=hypot(x,y);
+   if(norm<=.18)continue;
+   const k=clamp((norm-.18)/.82,0,1)/norm;
+   padX=x*k;padY=y*k;begin();break;
+  }
+ }
+ function resize(){
+  dirty=true;
+  const w=Math.round(canvas.getBoundingClientRect().width*Math.min(devicePixelRatio||1,2));
+  canvas.width=Math.max(1,w);canvas.height=Math.max(1,Math.round(w*W/H));
+ }
+ function frame(now){
+  if(mode==='ready'||mode==='running')readPad();
+  const elapsed=clamp((now-last)/1000,0,.1);last=now;
+  if(mode==='running'){
+   dirty=true;carry+=elapsed;
+   while(carry>=STEP&&mode==='running'){tick();carry-=STEP;}
+  }
+  if(dirty){render(mode==='running'?carry/STEP:1);dirty=false;}
+ }
+ return {
+  get mode(){return mode;},
+  enter(){keys.clear();reset();resize();},
+  leave(){keys.clear();clearControls();},
+  frame,keydown,keyup,loseFocus,pause,reset,resize,refresh
+ };
+}
+
+function updateModeButtons(){
+ $('shoot-mode').setAttribute('aria-pressed',String(!rushSelected&&!isRopeMode()));
+ $('rope-mode').setAttribute('aria-pressed',String(!rushSelected&&isRopeMode()));
+ $('rush-mode').setAttribute('aria-pressed',String(rushSelected));
+}
+function enterRush(){
+ rushGame??=createRushGame();
+ rushSelected=true;state='ready';pendingRopePierce=null;
+ stopStartupPreparation();cancelAudioPreparation();
+ releaseMouse();clearFireInput();keys.clear();
+ $('settings').open=false;$('rope-weapon').open=false;
+ gamePage.setAttribute('data-rush','');
+ document.documentElement.removeAttribute('data-phosphor');
+ updateModeButtons();rushGame.enter();
+}
+function leaveRush(){
+ rushGame.leave();rushSelected=false;
+ gamePage.removeAttribute('data-rush');
+ document.documentElement.toggleAttribute('data-phosphor',cfg.phosphor);
+ reset(selectedMatchMode()==='spectate');resize();render();
+ resetPerformanceMonitor();queueAudioPreparation();scheduleStartupPreparation();
+}
+
 function applyMatchMode(control){
  const mode=selectedMatchMode(),spectating=mode==='spectate';
  const run=state==='running'||spectating,settingsOpen=!spectating&&$('settings').open;
@@ -8034,11 +8760,17 @@ document.addEventListener('pointerdown',e=>{
 $('rope-map').addEventListener('change',e=>{
  if(isRopeMode())applyMatchMode(e.currentTarget);
 });
-$('rope-mode').addEventListener('click',e=>{
- ropeModeSelected=!ropeModeSelected;
- applyMatchMode(e.currentTarget);
- if(e.isTrusted&&isRopeMode())unlockAudio();
- if(e.detail)e.currentTarget.blur();
+for(const button of document.querySelectorAll('.mode-button'))button.addEventListener('click',e=>{
+ button.blur();
+ if(button.getAttribute('aria-pressed')==='true')return;
+ if(button.id==='rush-mode'){
+  enterRush();saveSettings();
+ }else{
+  ropeModeSelected=button.id==='rope-mode';
+  if(rushSelected){leaveRush();saveSettings();}
+  else applyMatchMode(button);
+ }
+ if(e.isTrusted&&(rushSelected||isRopeMode()))unlockAudio();
 });
 $('map').addEventListener('change',()=>{
  if(isRopeMode()){$('map').value=mapId;return;}
@@ -8121,6 +8853,7 @@ function restoreSettings(){
   for(const name of ['sound','mobileAutoFire','phosphor',...SETTING_CHECKBOXES])if(typeof saved[name]==='boolean')cfg[name]=saved[name];
   if(VIEW_MODES.includes(saved.view))cfg.view=saved.view;
   const {difficulty,mode}=saved;
+  restoreRush=saved.rush===true;
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
   ropeModeSelected=Object.hasOwn(WEAPON_MODE_NAMES,mode);
   const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
@@ -8150,7 +8883,7 @@ function mergePresetChanges(presets,slot,values){
 }
 function writeSettings(presets,slot,values){
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
- const saved={values:savedValues,presets,presetSlot:slot,
+ const saved={values:savedValues,presets,presetSlot:slot,rush:rushSelected,
   sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
   ropeWeapon,ropeMap:$('rope-map').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
@@ -8284,6 +9017,7 @@ window.addEventListener('pagehide',flushSettings);
 // === 15 · Boot and resize ===
 restoreSettings();applyPhosphorMode();refreshInput();resetPerformanceMonitor();
 function resize(){
+ if(rushSelected){rushGame.resize();return;}
  const rect=canvas.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
  const widthScale=VIEW_W/Math.max(1,rect.width),distanceScale=VIEW_H/Math.max(1,rect.height);
  const width=Math.round(rect.width*dpr),height=Math.round(rect.height*dpr);
@@ -8302,10 +9036,13 @@ const resizeObserver=new ResizeObserver(entries=>{
  resize();
 });
 resizeObserver.observe(toolbar,{box:'border-box'});resizeObserver.observe(canvas);
+resizeObserver.observe($('rush-game'));
 if(navigator.maxTouchPoints>0&&matchMedia('(pointer:coarse)').matches){showTouchControls();moveSource=aimSource='touch';}
 const rangeBoundsTemplate=$('settings-range-bounds');
 for(const input of document.querySelectorAll('.settings-panel input[type=range]'))input.after(rangeBoundsTemplate.content.cloneNode(true));
-reset();resize();initializeLanguage();requestAnimationFrame(frame);
+reset();resize();initializeLanguage();
+if(restoreRush)enterRush();
+requestAnimationFrame(frame);
 // Let the arena paint before starting optional audio and AI warmup work.
 requestAnimationFrame(()=>requestAnimationFrame(()=>{queueAudioPreparation();scheduleStartupPreparation();}));
 
