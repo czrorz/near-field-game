@@ -8048,7 +8048,7 @@ function createRushGame(){
  let stick=null;
  let player,bodies,effects,camera,prevCamera,cameraSpeed,time,mode,previousMode,carry=0,last=0;
  let dirty=true,lastHit=-1,padX=0,padY=0;
- const FORWARD_SPEED=335,PLAYER_SCREEN_X=300,WAKE_MARGIN=24;
+ const FORWARD_SPEED=335,LATERAL_SPEED=395,PLAYER_SCREEN_X=300,WAKE_MARGIN=24;
  const CAMERA_OMEGA=8,MAX_CAMERA_LAG=150;
  const PLAYER_RADIUS=16,PLAYER_DENSITY=2.25;
  const BARS=false,MAX_ENEMIES=48;
@@ -8067,7 +8067,7 @@ function createRushGame(){
  function body(x,y,r,vx,vy,h=0,angle=0,spin=0,density=1){
   const m=density*(h ? (4*h*r+Math.PI*r*r)/(Math.PI*22**2) : (r/22)**2);
   return {x,y,r,vx,vy,h,angle,spin,im:1/m,ii:h?3/(m*(h+r)**2):0,
-   reach:r+h,hot:0,mark:-Infinity,coast:0,passed:false,px:x,py:y,pa:angle};
+   reach:r+h,hot:0,mark:-Infinity,coast:0,hasBeenHit:false,passed:false,px:x,py:y,pa:angle};
  }
  // Speed and acceleration are independent of mass. Radius still shows how
  // hard a disc is to displace. All profiles use the same pursuit rule.
@@ -8218,8 +8218,18 @@ function createRushGame(){
   const dx=player.x-b.x,dy=player.y-b.y;
   const distance=Math.sqrt(dx*dx+dy*dy);
   if(distance<.001)return;
+  // Predict forward motion only. With u pointing toward the player,
+  // an intercept requires targetVelocity = (forward, 0) + (distance / t) * u.
+  const ux=dx/distance,uy=dy/distance,s=b.chaseSpeed;
+  const forward=Math.max(0,player.vx);
+  const disc=s*s-(forward*uy)**2;
+  // The larger closing speed gives the earliest positive intercept.
+  // Keep direct pursuit when there is no such intercept.
+  const closing=disc>=0?Math.sqrt(disc)-forward*ux:0;
+  const targetX=closing>0?forward+closing*ux:s*ux;
+  const targetY=closing>0?closing*uy:s*uy;
   // Move toward the desired velocity without overshooting it.
-  const dvx=dx*b.chaseSpeed/distance-b.vx,dvy=dy*b.chaseSpeed/distance-b.vy;
+  const dvx=targetX-b.vx,dvy=targetY-b.vy;
   const k=Math.min(1,b.acceleration*dt/Math.max(.001,Math.sqrt(dvx*dvx+dvy*dvy)));
   b.vx+=dvx*k;b.vy+=dvy*k;
  }
@@ -8325,6 +8335,9 @@ function createRushGame(){
   a.x-=nx*correction*ia;a.y-=ny*correction*ia;
   b.x+=nx*correction*ib;b.y+=ny*correction*ib;
   if(closing<=0)return;
+  // A first impact permanently releases the disc from the sideline constraint.
+  b.hasBeenHit=true;
+  if(!main)a.hasBeenHit=true;
   const j=(1+RESTITUTION)*closing/(ia+ib+ra*ra*a.ii+rb*rb*b.ii);
   a.vx-=nx*j*ia;a.vy-=ny*j*ia;a.spin-=ra*j*a.ii;
   b.vx+=nx*j*ib;b.vy+=ny*j*ib;b.spin+=rb*j*b.ii;
@@ -8350,6 +8363,9 @@ function createRushGame(){
   }
  }
 
+ const MOVE_MIN=.08, PAD_DEAD=.18, PAD_FULL=.70;
+ // Keep the original movement onset after the steering cutoff.
+ const PAD_ONSET=PAD_DEAD+(1-PAD_DEAD)*MOVE_MIN;
  function steer(dt){
   // Consume short presses on movement steps, even when both events arrived
   // between frames or while the world was held at a collision.
@@ -8364,9 +8380,17 @@ function createRushGame(){
   // Replace input velocity immediately. Only collision impulses carry over.
   const decay=Math.exp(-dt*14);
   const knockX=(p.vx-p.driveX)*decay,knockY=(p.vy-p.driveY)*decay;
-  const scale=norm<.08?0:1/Math.max(1,norm);
-  p.driveX=x*FORWARD_SPEED*scale;p.driveY=y*395*scale;
+  // Intersect the input ray with the speed ellipse, then apply analog strength.
+  const scale=norm<MOVE_MIN?0:Math.min(1,norm)/hypot(x/FORWARD_SPEED,y/LATERAL_SPEED);
+  p.driveX=x*scale;p.driveY=y*scale;
   p.vx=p.driveX+knockX;p.vy=p.driveY+knockY;
+ }
+ function confineEnemy(b){
+  if(b.h||b.hasBeenHit)return;
+  const edge=HALF-b.r;
+  if(abs(b.y)<edge)return;
+  b.y=Math.sign(b.y)*edge;
+  if(b.y*b.vy>0)b.vy=0;
  }
  function confine(){
   const p=player,edge=HALF-p.r;
@@ -8400,11 +8424,14 @@ function createRushGame(){
     b.angle+=b.spin*dt;
    }
    b.x+=b.vx*dt;b.y+=b.vy*dt;
+   if(b!==player)confineEnemy(b);
    b.hot=Math.max(0,b.hot-dt*6.8);
   }
   for(let k=0;k<3;k++){
    solveContacts();
    confine();
+   // Resolve position corrections at the boundary, keeping new impacts free.
+   for(let i=1;i<bodies.length;i++)confineEnemy(bodies[i]);
   }
   let count=1;
   for(const b of bodies){
@@ -8413,8 +8440,9 @@ function createRushGame(){
    b.spin=clamp(b.spin,-11,11);
    if(b===player)continue;
    if(b.x<player.x)b.passed=true;
-   if(abs(b.y)>HALF||b.x+b.reach<camera-32||b.x-b.reach>FINISH+W){
-    if(abs(b.y)>HALF&&b.x>camera-b.reach&&b.x<camera+W+b.reach){
+   const out=abs(b.y)>HALF&&(b.h||b.hasBeenHit);
+   if(out||b.x+b.reach<camera-32||b.x-b.reach>FINISH+W){
+    if(out&&b.x>camera-b.reach&&b.x<camera+W+b.reach){
      scatter(b.x,Math.sign(b.y)*HALF,-Math.sign(b.y)*Math.PI/2,.83,b.vx*.12,b.vy*.12,time-b.mark<2);
     }
    }else bodies[count++]=b;
@@ -8668,11 +8696,15 @@ function createRushGame(){
   for(const pad of pads){
    if(!pad||pad.axes.length<2)continue;
    const [x,y]=pad.axes,norm=hypot(x,y);
-   if(norm<=.18)continue;
-   const k=clamp((norm-.18)/.82,0,1)/norm;
+   if(norm<=PAD_DEAD)continue;
+   const strength=norm<PAD_ONSET
+    ? (norm-PAD_DEAD)/(1-PAD_DEAD)
+    : MOVE_MIN+(1-MOVE_MIN)*clamp((norm-PAD_ONSET)/(PAD_FULL-PAD_ONSET),0,1);
+   const k=strength/norm;
    padX=x*k;padY=y*k;begin();break;
   }
  }
+
  function resize(){
   dirty=true;
   const w=Math.round(canvas.getBoundingClientRect().width*Math.min(devicePixelRatio||1,2));
