@@ -217,9 +217,15 @@ html[lang="en"] h1{letter-spacing:.02em}
 :root[data-phosphor] .touch-stick{background:#111616c9}
 :root[data-phosphor] .touch-knob{background:#253232}
 :root[data-phosphor] .touch-stick[data-held] .touch-knob{background:var(--accent)}
-#rush-arena,#rush-stat,main[data-rush] :is(.match-options,#view,#phosphor,#settings,#arena,#touch-stick){display:none}
-main[data-rush] #rush-arena{display:block;position:relative;width:min(100%,calc(var(--play-height)*.625));margin-inline:auto;overflow:hidden}
-#rush-game{aspect-ratio:5/8;outline:none;cursor:none}
+#rush-arena,#rush-stat,main[data-rush] :is(.match-options,#phosphor,#settings,#arena,#touch-stick){display:none}
+main[data-rush] #rush-arena{display:block;position:relative;width:min(100%,calc(var(--play-height)*1.6));margin-inline:auto;overflow:hidden}
+main:is([data-rush="up"],[data-rush="down"]) #rush-arena{width:min(100%,calc(var(--play-height)*.625))}
+main:is([data-rush="up"],[data-rush="down"]) #rush-game{aspect-ratio:5/8}
+#rush-game{outline:none;cursor:none}
+#view[data-view="rush"] [data-view-icon="rush"]{display:block}
+main[data-rush="right"] [data-view-icon="rush"]{transform:rotate(90deg)}
+main[data-rush="down"] [data-view-icon="rush"]{transform:rotate(180deg)}
+main[data-rush="left"] [data-view-icon="rush"]{transform:rotate(-90deg)}
 main[data-rush] .top{grid-template-columns:1fr auto auto}
 main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:10px;font-size:12px;color:var(--muted);white-space:nowrap}
 #rush-time{color:var(--ink);font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -307,6 +313,7 @@ main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:
    <button id="restart" type="button" title="重新开始" aria-label="重新开始"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6a5 5 0 1 1 0 5M4 3v3h3"/></svg></button>
    <button id="sound" type="button" title="声音已开启" aria-label="声音" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2l4-3v10l-4-3H2z"/><path class="sound-waves" d="M10 6q2 2 0 4m2-6q4 4 0 8"/><path class="sound-mute" d="m10 6 4 4m0-4-4 4"/></svg></button>
    <button id="view" type="button" data-view="heading" title="随瞄准转动" aria-label="随瞄准转动">
+    <svg data-view-icon="rush" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 5.5 13 10.5"/></svg>
     <svg data-view-icon="heading" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l3.5 6L8 14 4.5 8z"/><path class="compass-fill" d="M8 2l3.5 6h-7z" fill="currentColor" stroke="none"/></svg>
     <svg data-view-icon="perspective" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5 11.5 8 8 11.5 4.5 8Z"/><path d="M8 4.5 11.5 8H4.5Z" fill="currentColor" stroke="none"/></svg>
    </button>
@@ -847,7 +854,13 @@ const BULLET_PAUSE_STEPS=Math.round(1/STEP);
 let state='ready',roundMode,p,enemy,bullets=[],bulletFades=[],activationPreviewFades=[],effects=[],woundParticles=[],damageNumbers=[],damageNumberIds=[0,0],elapsed=0,kills=0,hits=0,intercepts=0,shots=0,enemyDelay=0;
 const WEAPON_MODE_NAMES={rope:'绳枪',hammer:'流星锤','hammer-pass':'穿链流星锤'};
 let previousShootingMap=null,ropeModeSelected=false,ropeWeapon='rope',ropeStiffenRequested=false,ropeDuel=null;
-let rushSelected=false,rushGame=null,restoreRush=false;
+const RUSH_VIEWS=[
+ {id:'up',label:'向上前进',x:0,y:-1},
+ {id:'right',label:'向右前进',x:1,y:0},
+ {id:'down',label:'向下前进',x:0,y:1},
+ {id:'left',label:'向左前进',x:-1,y:0}
+];
+let rushSelected=false,rushGame=null,restoreRush=false,rushView=RUSH_VIEWS[0];
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
 let roundWinHealthBonus=0;
@@ -957,6 +970,7 @@ const ENGLISH={
  "地图 · 吸收迷宫": "Map · Absorbing maze",
  "地图 · 隔离带": "Map · Divided arena",
  "固定视角": "Fixed view",
+ "向上前进":"Move up","向右前进":"Move right","向下前进":"Move down","向左前进":"Move left",
  "随瞄准转动": "Rotate with aim",
  "斜俯视透视": "Oblique perspective",
  "斜俯视仿射": "Oblique affine view",
@@ -1143,9 +1157,9 @@ function updatePauseButton(){
 }
 function updateSoundButton(){const button=$('sound');button.title=tr(cfg.sound?'声音已开启':'声音已关闭');button.setAttribute('aria-pressed',String(cfg.sound));}
 function updateViewButton(){
- const button=$('view'),mode=headingView()?cfg.view:'world';
- const label=tr(mode==='perspective'?(cfg.obliqueAffineProjection?'斜俯视仿射':'斜俯视透视'):mode==='heading'?'随瞄准转动':'固定视角');
- button.disabled=isRopeMode();
+ const button=$('view'),mode=rushSelected?'rush':headingView()?cfg.view:'world';
+ const label=tr(rushSelected?rushView.label:mode==='perspective'?(cfg.obliqueAffineProjection?'斜俯视仿射':'斜俯视透视'):mode==='heading'?'随瞄准转动':'固定视角');
+ button.disabled=!rushSelected&&isRopeMode();
  button.dataset.view=mode;button.title=label;button.setAttribute('aria-label',label);
  syncAimCursor();
 }
@@ -8025,6 +8039,12 @@ for(const id of ['start','restart','pause','sound'])$(id).addEventListener('poin
  if(e.isTrusted&&(id!=='sound'||!cfg.sound))unlockAudio(id==='sound');
 });
 $('view').addEventListener('click',e=>{
+ if(rushSelected){
+  rushView=RUSH_VIEWS[(RUSH_VIEWS.indexOf(rushView)+1)%RUSH_VIEWS.length];
+  gamePage.dataset.rush=rushView.id;
+  updateViewButton();rushGame.resize();saveSettings();e.currentTarget.blur();
+  return;
+ }
  cfg.view=VIEW_MODES[(VIEW_MODES.indexOf(cfg.view)+1)%VIEW_MODES.length];updateViewButton();cameraAngle=filteredCameraTarget=(ending?.actors[0]||p).aim+Math.PI/2;
  if(!isSpectatorMode()){
   clearFireInput();keys.clear();
@@ -8041,6 +8061,7 @@ $('view').addEventListener('click',e=>{
 function createRushGame(){
  const canvas=$('rush-game'),ctx=canvas.getContext('2d',{alpha:false});
  const W=1200,H=750,HALF=315,FINISH=9000,STEP=1/240,TAU=2*Math.PI;
+ let screenW=H,screenH=W;
  const C={bg:'#20282a',edge:'#414f50',reflect:'#687e83',blocked:'#1e2628',player:'#b2ceca',enemy:'#d2b49b'};
  const clamp=(x,a,b)=>Math.max(a,Math.min(x,b)),visualRandom=Math.random;
  const {sin,cos,hypot,abs}=Math;
@@ -8370,8 +8391,10 @@ function createRushGame(){
   // Consume short presses on movement steps, even when both events arrived
   // between frames or while the world was held at a collision.
   const down=(key,arrow)=>Number(keys.has(key)||keys.has(arrow)||taps.has(key)||taps.has(arrow));
-  const x=down('KeyW','ArrowUp')-down('KeyS','ArrowDown')-padY-(stick?.dy||0)/55;
-  const y=down('KeyD','ArrowRight')-down('KeyA','ArrowLeft')+padX+(stick?.dx||0)/55;
+  const dx=down('KeyD','ArrowRight')-down('KeyA','ArrowLeft')+padX+(stick?.dx||0)/55;
+  const dy=down('KeyS','ArrowDown')-down('KeyW','ArrowUp')+padY+(stick?.dy||0)/55;
+  // Project screen input onto the course's forward and lateral axes.
+  const x=dx*rushView.x+dy*rushView.y,y=dy*rushView.x-dx*rushView.y;
   unreadPresses.clear();
   for(const [key,left] of taps){
    if(left<=dt)taps.delete(key);else taps.set(key,left-dt);
@@ -8484,15 +8507,19 @@ function createRushGame(){
  }
  function drawDistance(cam,playerX){
   const unit=FINISH/300,margin=(H/2-HALF)/2;
-  const playerY=W-(playerX-cam);
+  const horizontal=rushView.x!==0,fullscreen=!!document.fullscreenElement;
+  const along=x=>rushView.x===1||rushView.y===1?x-cam:W+cam-x;
   const distance=Math.floor(clamp(playerX/unit,0,300));
   for(let m=0;m<=300;m+=10){
-   const y=W+cam-m*unit;
-   if(y<-12||y>W+12)continue;
+   const pos=along(m*unit);
+   if(pos<-12||pos>W+12)continue;
    const color=m===0||m===300?C.player:'#899c99';
-   label(m,margin,y,19,color);
+   if(horizontal)label(m,pos,fullscreen?42:margin,19,color);
+   else label(m,margin,pos,19,color);
   }
-  label(distance,H-margin,playerY,20,C.player);
+  if(horizontal)label(distance,along(playerX),H-margin,20,C.player);
+  else label(distance,H-margin,along(playerX),20,C.player);
+  if(fullscreen)label(clock(time),screenW/2,horizontal?15:29,16,C.player);
  }
  function drawBody(b,alpha){
   const x=b.px+(b.x-b.px)*alpha,y=b.py+(b.y-b.py)*alpha;
@@ -8546,12 +8573,13 @@ function createRushGame(){
   if(time<holdUntil)alpha=1;
   const cam=prevCamera+(camera-prevCamera)*alpha;
   const playerX=player.px+(player.x-player.px)*alpha;
-  ctx.setTransform(canvas.width/H,0,0,canvas.height/W,0,0);
+  ctx.setTransform(canvas.width/screenW,0,0,canvas.height/screenH,0,0);
   const age=time-hitAt;
   const kick=age<.145&&!reducedMotion.matches ? Math.cos(age*83)*(1-age/.145)**2 : 0;
   // Rotate only the course. Impacts and camera kick follow the same axes.
-  ctx.save();ctx.translate(H/2,W);ctx.rotate(-Math.PI/2);
-  ctx.translate(-cam+kickX*kick,kickY*kick);floor(cam);
+  const {x,y}=rushView;
+  ctx.save();ctx.transform(x,y,-y,x,screenW/2,screenH/2);
+  ctx.translate(-W/2-cam+kickX*kick,kickY*kick);floor(cam);
   for(const b of bodies){
    if(b===player||b.x+b.reach<cam||b.x-b.reach>cam+W)continue;
    drawBody(b,alpha);
@@ -8567,7 +8595,6 @@ function createRushGame(){
    circle(s.x+s.dx*k,s.y+s.dy*k,17);ctx.fillStyle=C.player;ctx.fill();
   }
   $('rush-time').textContent=clock(time);
-  if(document.fullscreenElement)label(clock(time),H/2,29,16,C.player);
  }
 
  function clearControls(){
@@ -8660,7 +8687,7 @@ function createRushGame(){
  function point(e){
   dirty=true;
   const rect=canvas.getBoundingClientRect();
-  return {x:(e.clientX-rect.left)*H/rect.width,y:(e.clientY-rect.top)*W/rect.height};
+  return {x:(e.clientX-rect.left)*screenW/rect.width,y:(e.clientY-rect.top)*screenH/rect.height};
  }
  canvas.addEventListener('pointerdown',e=>{
   canvas.focus({preventScroll:true});
@@ -8707,8 +8734,9 @@ function createRushGame(){
 
  function resize(){
   dirty=true;
+  screenW=rushView.x?W:H;screenH=rushView.x?H:W;
   const w=Math.round(canvas.getBoundingClientRect().width*Math.min(devicePixelRatio||1,2));
-  canvas.width=Math.max(1,w);canvas.height=Math.max(1,Math.round(w*W/H));
+  canvas.width=Math.max(1,w);canvas.height=Math.max(1,Math.round(w*screenH/screenW));
  }
  function frame(now){
   if(mode==='ready'||mode==='running')readPad();
@@ -8738,9 +8766,9 @@ function enterRush(){
  stopStartupPreparation();cancelAudioPreparation();
  releaseMouse();clearFireInput();keys.clear();
  $('settings').open=false;$('rope-weapon').open=false;
- gamePage.setAttribute('data-rush','');
+ gamePage.dataset.rush=rushView.id;
  document.documentElement.removeAttribute('data-phosphor');
- updateModeButtons();rushGame.enter();
+ updateModeButtons();updateViewButton();rushGame.enter();
 }
 function leaveRush(){
  rushGame.leave();rushSelected=false;
@@ -8886,6 +8914,7 @@ function restoreSettings(){
   if(VIEW_MODES.includes(saved.view))cfg.view=saved.view;
   const {difficulty,mode}=saved;
   restoreRush=saved.rush===true;
+  rushView=RUSH_VIEWS.find(view=>view.id===saved.rushView)??RUSH_VIEWS[0];
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
   ropeModeSelected=Object.hasOwn(WEAPON_MODE_NAMES,mode);
   const savedWeapon=ropeModeSelected?mode:saved.ropeWeapon;
@@ -8915,7 +8944,7 @@ function mergePresetChanges(presets,slot,values){
 }
 function writeSettings(presets,slot,values){
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
- const saved={values:savedValues,presets,presetSlot:slot,rush:rushSelected,
+ const saved={values:savedValues,presets,presetSlot:slot,rush:rushSelected,rushView:rushView.id,
   sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
   ropeWeapon,ropeMap:$('rope-map').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
