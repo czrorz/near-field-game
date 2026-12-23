@@ -6952,16 +6952,17 @@ function getPhosphorActorSprites(team){
 }
 const actorTintSprites=[null,null];
 // Cache the body and extra light separately; full-brightness colors would clip before blending.
-function getActorTintSprite(team,highlight=false){
- if(!actorTintSprites[team])actorTintSprites[team]=[0,1].map(flash=>{
+function makeActorTintSprite(team,flash,center=.8){
   const image=document.createElement('canvas');image.width=image.height=96;
   const paint=image.getContext('2d'),gradient=paint.createRadialGradient(48,48,0,48,48,48);
   for(let i=0;i<=32;i++){
-   const radius=i/32,brightness=flash?.6*radius*radius:.8+.2*radius*radius;
+   const radius=i/32,brightness=flash?.6*radius*radius:center+(1-center)*radius*radius;
    gradient.addColorStop(radius,`rgb(${ACTOR_TINT_COLORS[team].map(channel=>channel*brightness).join(',')})`);
   }
   paint.fillStyle=gradient;paint.beginPath();paint.arc(48,48,48,0,TAU);paint.fill();return image;
- });
+}
+function getActorTintSprite(team,highlight=false){
+ if(!actorTintSprites[team])actorTintSprites[team]=[0,1].map(flash=>makeActorTintSprite(team,flash));
  return actorTintSprites[team][highlight?1:0];
 }
 function actorDrawing(a,team){
@@ -8061,6 +8062,7 @@ $('view').addEventListener('click',e=>{
 // Rush keeps its course and input state separate from the two duel modes.
 function createRushGame(){
  const canvas=$('rush-game'),ctx=canvas.getContext('2d',{alpha:false});
+ const enemyDisc=makeActorTintSprite(1,false,1.20);
  const W=1200,H=750,HALF=315,FINISH=9000,STEP=1/240,TAU=2*Math.PI;
  let screenW=H,screenH=W;
  const C=STANDARD_COLORS;
@@ -8537,7 +8539,7 @@ function createRushGame(){
     line(sign*(b.h-12),-6,sign*(b.h-12),6,'#91a5a7',1.5);
    }
   }else{
-   ctx.drawImage(getActorTintSprite(hero?0:1),-r,-r,r*2,r*2);
+   ctx.drawImage(hero?getActorTintSprite(0):enemyDisc,-r,-r,r*2,r*2);
    if(b.hot>0){
     ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,b.hot)*(hero ? .25 : 1);
     ctx.drawImage(getActorTintSprite(hero?0:1,true),-r,-r,r*2,r*2);
