@@ -679,7 +679,7 @@ main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:
      <div class="dialog-heading"><h2 id="platform-title"></h2></div>
      <button class="primary" id="platform-continue" type="button">继续</button>
      <div class="keys" id="platform-keys" hidden>
-      <div><span><kbd>A D</kbd>移动</span><span><kbd>W / 空格</kbd>跳跃</span><span><kbd>Shift</kbd>冲刺</span></div>
+      <div><span><kbd>A D</kbd>移动</span><span><kbd>W / 空格</kbd>跳跃</span><span><kbd>A/D + Shift</kbd>冲刺</span></div>
       <div><span><kbd>O K L ;</kbd>攻击</span></div>
      </div>
     </div>
@@ -8828,7 +8828,11 @@ function createPlatformGame(worldStep){
  const DOUBLE_TAP_MS=220,HEAVY_TIME=.2,HEAVY_RECOVERY={thrust:.6,reverse:.4};
  const THRUST_REACH=180,ALIGN_TIME=HEAVY_TIME/6,THRUST_PEAK=HEAVY_TIME*2/3;
  const trailColors=['#d3f8fa','#ffe7d4'];
- const DASH_TIME=.115,DASH_BOOST=680;
+ const GLOW_RADIUS=12,GLOW_SPACING=4;
+ const trailGlow=['#75e7f3','#ffad72'].map(color=>makePhosphorSprite(48,[
+  [0,color],[.2,color+'cc'],[.45,color+'55'],[.7,color+'14'],[1,color+'00']
+ ]));
+ const DASH_TIME=.115,DASH_BOOST=680,DASH_COOLDOWN=.48,DASH_BUFFER=.1;
  const DAMAGE_PER_SPEED=.5;
  // Match stationary peak damage across the slower return arc and the straight thrust.
  const SLASH_PEAK_SPEED=2740,THRUST_PEAK_SPEED=1.5*(THRUST_REACH-R)/(THRUST_PEAK-ALIGN_TIME);
@@ -8850,14 +8854,14 @@ function createPlatformGame(worldStep){
   capPlatformParticles();
  });
  let hero,bot,mode,previousMode,last,carry,particleTime,freeze,dirty,impacts,damageLabels;
- let jumpBuffer,dashPressed,queuedCut,level;
+ let jumpBuffer,dashBuffer,dashDir,queuedCut,level;
  function fighter(team,x){
   return {team,x,y:FLOOR-R,vx:0,vy:0,face:team?-1:1,lastTip:null,ground:true,jumpsLeft:JUMPS,
    hp:HP,dash:0,dashWait:0,stun:0,flash:0,cut:null,cooldown:0,warning:null,
    color:team?colors.enemy:colors.player};
  }
  function clearInput(){
-  held.clear();jumpBuffer=0;dashPressed=false;queuedCut=null;
+  held.clear();jumpBuffer=dashBuffer=dashDir=0;queuedCut=null;
   if(hero?.cut){hero.cut.follow=false;hero.cut.pressedAt=undefined;}
  }
  function setBotLevel(){
@@ -8905,6 +8909,11 @@ function createPlatformGame(worldStep){
   else reset();
   saveSettings();
  });
+ function setDashDirection(dir){
+  // A buffered Shift press belongs to the direction held when it was pressed.
+  if(dir!==dashDir)dashBuffer=0;
+  dashDir=dir;
+ }
  function keydown(e){
   const key=e.code;
   if(e.ctrlKey||e.altKey||e.metaKey||e.target===opponent)return;
@@ -8916,11 +8925,17 @@ function createPlatformGame(worldStep){
   if(key==='KeyF'){$('fullscreen').click();return;}
   if(mode==='paused'||mode==='finished'||(!movement.has(key)&&!directions[key]))return;
   e.preventDefault();
+  if(key==='ShiftLeft'||key==='ShiftRight'){
+   if(dashDir)dashBuffer=DASH_BUFFER;
+   return;
+  }
   if(mode==='ready'){
    if(e.isTrusted)unlockAudio();
    mode='running';last=performance.now();refresh();
   }
   held.add(key);
+  // During an A/D overlap, only dashing uses the most recently pressed key.
+  if(key==='KeyA'||key==='KeyD')setDashDirection(key==='KeyA'?-1:1);
   if(directions[key]){
    const [x,y]=directions[key];
    const dx=x||Number(held.has('Semicolon'))-Number(held.has('KeyK'));
@@ -8940,7 +8955,12 @@ function createPlatformGame(worldStep){
    return;
   }
   if(key==='KeyW'||key==='Space')jumpBuffer=.11;
-  if(key==='ShiftLeft'||key==='ShiftRight')dashPressed=true;
+ }
+ function keyup(e){
+  held.delete(e.code);
+  if(e.code==='KeyA'||e.code==='KeyD'){
+   setDashDirection(held.has('KeyA')?-1:held.has('KeyD')?1:0);
+  }
  }
  function advanceTimers(a){
   for(const name of ['dash','dashWait','stun','flash','cooldown'])a[name]=Math.max(0,a[name]-STEP);
@@ -8996,7 +9016,7 @@ function createPlatformGame(worldStep){
   const change=(accel+over*(a.ground?7:4.5))*STEP;
   a.vx+=clamp(axis*speed-a.vx,-change,change);
  }
- function move(a,axis,jump,fast,dash,brake=false){
+ function move(a,axis,jump,fast,direction,brake=false){
   const isHero=a===hero;
   a.px=a.x;a.py=a.y;
   if(!a.stun){
@@ -9006,8 +9026,9 @@ function createPlatformGame(worldStep){
     a.vy=Math.min(a.vy,-1030);a.ground=false;
     if(isHero){jumpBuffer=0;a.jumping=true;}
    }
-   if(dash&&!a.dashWait&&!brake){a.dash=DASH_TIME;a.dashWait=.48;}
-   if(brake)a.dash=0;
+   if(direction&&!a.dashWait){
+    a.face=direction;a.dash=DASH_TIME;a.dashWait=DASH_COOLDOWN;
+   }
    if(a.dash){
     // Deliver the boost over the dash, strongest at launch, preserving entry velocity.
     const now=a.dash/DASH_TIME,next=Math.max(0,a.dash-STEP)/DASH_TIME;
@@ -9052,9 +9073,9 @@ function createPlatformGame(worldStep){
  }
  function playerStep(){
   const left=held.has('KeyA'),right=held.has('KeyD');
-  move(hero,Number(right)-Number(left),jumpBuffer>0,held.has('KeyS'),dashPressed,left&&right);
+  move(hero,Number(right)-Number(left),jumpBuffer>0,held.has('KeyS'),dashBuffer>0?dashDir:0,left&&right);
   if(!hero.stun||!hero.jumpsLeft)jumpBuffer=Math.max(0,jumpBuffer-STEP);
-  dashPressed=false;
+  dashBuffer=hero.dash?0:Math.max(0,dashBuffer-STEP);
   followUp(hero);
   if(queuedCut){
    if(!hero.cooldown&&!hero.stun){slash(hero,queuedCut);queuedCut=null;}
@@ -9131,7 +9152,7 @@ function createPlatformGame(worldStep){
    const axis=bot.x<=R?1:bot.x>=VIEW_W-R?-1:bot.face;
    const jump=bot.ground&&!bot.stun&&bot.jumpWait<=0;
    if(jump)bot.jumpWait=1.5+Math.random();
-   move(bot,axis,jump,false,false);
+   move(bot,axis,jump,false,0);
    return;
   }
   let jump=false,dash=false;
@@ -9140,7 +9161,7 @@ function createPlatformGame(worldStep){
    bot.think=level.think;
    ({jump,dash}=decideBot());
   }
-  move(bot,bot.axis,jump,bot.fast,dash,bot.axis===0&&!bot.dash);
+  move(bot,bot.axis,jump,bot.fast,dash?bot.axis:0,bot.axis===0&&!bot.dash);
   followUp(bot);
   if(bot.warning&&(bot.warning.time-=STEP)<=0&&!bot.cooldown){
    slash(bot,bot.warning);bot.warning=null;
@@ -9172,6 +9193,10 @@ function createPlatformGame(worldStep){
   if(n){
    const prev=trail[n-1];
    p.dx=p.x-prev.x;p.dy=p.y-prev.y;p.len2=p.dx*p.dx+p.dy*p.dy;
+   // Weight by arc length so closely spaced points at a turn don't flare up.
+   const length=Math.sqrt(p.len2);
+   p.glowSteps=Math.ceil(length/GLOW_SPACING);
+   p.glowAlpha=.14*length/(GLOW_SPACING*(p.glowSteps||1));
    // The middle point's neighbors are now fixed until it becomes the tail.
    if(n>1)setTrailNormal(prev,trail[n-2],p);
   }
@@ -9308,11 +9333,26 @@ function createPlatformGame(worldStep){
   ctx.fillStyle='#192123';ctx.fillRect(0,FLOOR,VIEW_W,VIEW_H-FLOOR);
   ctx.fillStyle=colors.reflect;ctx.fillRect(0,FLOOR,VIEW_W,2);
  }
+ function drawTrailGlow(team,trail,age){
+  const image=trailGlow[team],r=GLOW_RADIUS;
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  for(let i=1;i<trail.length;i++){
+   const p=trail[i-1],q=trail[i];
+   if(!q.glowSteps)continue;
+   ctx.globalAlpha=q.glowAlpha*trailStrength(age,(p.age+q.age)/2);
+   for(let j=0;j<q.glowSteps;j++){
+    const t=(j+.5)/q.glowSteps;
+    ctx.drawImage(image,p.x+q.dx*t-r,p.y+q.dy*t-r,2*r,2*r);
+   }
+  }
+  ctx.restore();
+ }
  function drawTrail(a,cut=a.cut){
   if(!cut)return;
   if(cut.opener)drawTrail(a,cut.opener);
   const {age,trail}=cut;
   if(trail.length>1){
+   drawTrailGlow(a.team,trail,age);
    const tail=trail[0],head=trail[trail.length-1];
    const light=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
    light.addColorStop(0,trailColors[a.team]);light.addColorStop(.55,trailColors[a.team]);light.addColorStop(1,'#fff');
@@ -9387,7 +9427,7 @@ function createPlatformGame(worldStep){
  return {
   id:'platform',get mode(){return mode;},
   enter(){reset();resize();},leave:clearInput,
-  frame,keydown,keyup(e){held.delete(e.code);},loseFocus,pause,reset,resize,refresh
+  frame,keydown,keyup,loseFocus,pause,reset,resize,refresh
  };
 }
 
