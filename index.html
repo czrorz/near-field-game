@@ -8825,8 +8825,8 @@ function createPlatformGame(worldStep){
  for(let i=0;i<IMPACT_COLORS.length;i++)getLightDustSprite(i);
  const R=21,HP=10000,JUMPS=2,REACH=100,SLASH_TIME=.15,INTERVAL=.4;
  const HALF_ARC=Math.PI/2,TRAIL_TIME=.2,TRAIL_WIDTH=3;
- const DOUBLE_TAP_MS=220,HEAVY_TIME=.2,HEAVY_RECOVERY={thrust:.6,reverse:.4};
- const THRUST_REACH=180,ALIGN_TIME=HEAVY_TIME/6,THRUST_PEAK=HEAVY_TIME*2/3;
+ const DOUBLE_TAP_MS=220,HEAVY_TIME={thrust:.2,reverse:SLASH_TIME/1.2},HEAVY_RECOVERY={thrust:.6,reverse:.4};
+ const THRUST_REACH=180,ALIGN_TIME=HEAVY_TIME.thrust/6,THRUST_PEAK=HEAVY_TIME.thrust*2/3;
  const trailColors=['#d3f8fa','#ffe7d4'];
  const GLOW_RADIUS=12,GLOW_SPACING=4;
  const trailGlow=['#75e7f3','#ffad72'].map(color=>makePhosphorSprite(48,[
@@ -8834,9 +8834,9 @@ function createPlatformGame(worldStep){
  ]));
  const DASH_TIME=.115,DASH_BOOST=680,DASH_COOLDOWN=.48,DASH_BUFFER=.1;
  const DAMAGE_PER_SPEED=.5;
- // Match stationary peak damage across the slower return arc and the straight thrust.
+ // The faster return arc gets its damage from the trail's actual speed.
  const SLASH_PEAK_SPEED=2740,THRUST_PEAK_SPEED=1.5*(THRUST_REACH-R)/(THRUST_PEAK-ALIGN_TIME);
- const DAMAGE_SCALE={slash:1,reverse:1.2*HEAVY_TIME/SLASH_TIME,thrust:1.5*SLASH_PEAK_SPEED/THRUST_PEAK_SPEED};
+ const DAMAGE_SCALE={slash:1,reverse:1,thrust:1.5*SLASH_PEAK_SPEED/THRUST_PEAK_SPEED};
  const FLOOR=634,GRAVITY=2660;
  const opponent=$('platform-opponent');
  const levels={
@@ -8998,11 +8998,11 @@ function createPlatformGame(worldStep){
  function followUp(a){
   const opener=a.cut;
   if(!opener?.follow||opener.age<opener.duration-1e-9)return;
-  const kind=opener.follow;
+  const kind=opener.follow,duration=HEAVY_TIME[kind];
   // Keep the rotation so a reverse slash starts where the opener ended.
   const dir=kind==='reverse'?[-opener.dir[0],-opener.dir[1]]:opener.dir;
-  a.cut={opener,kind,dir,arc:opener.arc,age:0,duration:HEAVY_TIME,hit:false,trail:[]};
-  a.cooldown=HEAVY_TIME+HEAVY_RECOVERY[kind];
+  a.cut={opener,kind,dir,arc:opener.arc,age:0,duration,hit:false,trail:[]};
+  a.cooldown=duration+HEAVY_RECOVERY[kind];
  }
  function steer(a,axis,brake){
   const player=a===hero,speed=player?600:280,over=Math.max(0,Math.abs(a.vx)-speed);
