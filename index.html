@@ -217,7 +217,17 @@ html[lang="en"] h1{letter-spacing:.02em}
 :root[data-phosphor] .touch-stick{background:#111616c9}
 :root[data-phosphor] .touch-knob{background:#253232}
 :root[data-phosphor] .touch-stick[data-held] .touch-knob{background:var(--accent)}
-#rush-arena,#rush-stat,main[data-rush] :is(.match-options,#phosphor,#settings,#arena,#touch-stick){display:none}
+#rush-arena,#rush-stat,#platform-arena,main:is([data-rush],[data-platform]) :is(.match-options,#phosphor,#settings,#arena,#touch-stick),main[data-platform] #view{display:none}
+#platform-options{display:none;--match-options-width:132px;grid-template-columns:1fr}
+main[data-platform] #platform-options{display:grid}
+main[data-platform] #platform-arena{display:block;container-type:inline-size}
+#platform-game{outline:none;cursor:none}
+#platform-keys:not([hidden]){display:grid}
+@container (max-width:600px){
+ #platform-keys{margin-top:3cqw;gap:1.5cqw;font-size:clamp(9px,2.1cqw,12px)}
+ #platform-keys>div{gap:1.5cqw;flex-wrap:wrap}
+ #platform-keys kbd{padding:.35cqw .7cqw;margin-right:.6cqw}
+}
 main[data-rush] #rush-arena{display:block;position:relative;width:min(100%,calc(var(--play-height)*1.6));margin-inline:auto;overflow:hidden}
 main:is([data-rush="up"],[data-rush="down"]) #rush-arena{width:min(100%,calc(var(--play-height)*.625))}
 main:is([data-rush="up"],[data-rush="down"]) #rush-game{aspect-ratio:5/8}
@@ -259,8 +269,17 @@ main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:
    <button id="shoot-mode" class="mode-button" type="button" aria-label="射击模式" title="射击模式" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.5"/><path d="M8 2v3m0 6v3M2 8h3m6 0h3"/></svg></button>
    <button id="rope-mode" class="mode-button" type="button" aria-label="绳索模式" title="绳索模式" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#weapon-rope"/></svg></button>
    <button id="rush-mode" class="mode-button" type="button" aria-label="冲撞模式" title="冲撞模式" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-linejoin="miter" d="M3.5 7.5 8 3l4.5 4.5M3.5 13 8 8.5l4.5 4.5"/></svg></button>
+   <button id="platform-mode" class="mode-button" type="button" aria-label="平台模式" title="平台模式" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="6" r="3" fill="currentColor" stroke="none"/><path d="M2.5 12h11"/></svg></button>
   </div>
   <div id="rush-stat"><span>用时</span><b id="rush-time">00:00.00</b></div>
+  <div class="match-options" id="platform-options">
+   <select id="platform-opponent" aria-label="模式与难度">
+    <option value="easy" selected>人机 · 简单</option>
+    <option value="normal">人机 · 普通</option>
+    <option value="hard">人机 · 困难</option>
+    <option value="practice-dodge">练习 · 移动靶</option>
+   </select>
+  </div>
   <div class="match-options">
    <details id="rope-weapon" hidden>
     <summary aria-label="武器">
@@ -653,6 +672,19 @@ main[data-rush] #rush-stat{display:flex;align-items:center;gap:8px;margin-right:
   </div>
  </header>
  <div class="play-area" id="play-area">
+  <section class="arena" id="platform-arena" aria-label="平台模式">
+   <canvas id="platform-game" width="1200" height="750" tabindex="-1" aria-label="平台模式" aria-describedby="platform-keys"></canvas>
+   <div class="overlay" id="platform-overlay" hidden>
+    <div class="dialog">
+     <div class="dialog-heading"><h2 id="platform-title"></h2></div>
+     <button class="primary" id="platform-continue" type="button">继续</button>
+     <div class="keys" id="platform-keys" hidden>
+      <div><span><kbd>A D</kbd>移动</span><span><kbd>W / 空格</kbd>跳跃</span><span><kbd>Shift</kbd>冲刺</span></div>
+      <div><span><kbd>O K L ;</kbd>攻击</span></div>
+     </div>
+    </div>
+   </div>
+  </section>
   <section id="rush-arena" aria-label="冲撞模式">
    <canvas id="rush-game" width="750" height="1200" tabindex="-1" aria-label="冲撞模式"></canvas>
    <div class="overlay" id="rush-overlay" hidden>
@@ -862,7 +894,7 @@ const RUSH_VIEWS=[
  {id:'down',label:'向下前进',x:0,y:1},
  {id:'left',label:'向左前进',x:-1,y:0}
 ];
-let rushSelected=false,rushGame=null,restoreRush=false,rushView=RUSH_VIEWS[0];
+let activeGame=null,rushGame=null,platformGame=null,restoreGame=null,rushView=RUSH_VIEWS[0];
 const WINS_KEY='near-field-wins';
 let totalWins=readWins();
 let roundWinHealthBonus=0;
@@ -893,7 +925,8 @@ function stick(x=0,y=0,full=1,dead=.15){const d=Math.hypot(x,y),m=clamp((d-dead)
 
 // === 03 · Text and language switching ===
 const ENGLISH={
- "射击模式":"Shooting","绳索模式":"Rope","冲撞模式":"Rush",
+ "射击模式":"Shooting","绳索模式":"Rope","冲撞模式":"Rush","平台模式":"Platform",
+ "W / 空格":"W / Space","跳跃":"Jump","冲刺":"Dash","攻击":"Attack",
  "用时":"Time","抵达终点":"Finish","再来一次":"Try again",
  "显示命中伤害数字": "Show hit damage numbers",
  "命中与受击时屏幕震动强度": "Screen shake strength on hits and damage taken",
@@ -1153,12 +1186,13 @@ function refreshOverlayText(){
 }
 function updatePauseButton(){
  syncAimCursor();
- const button=$('pause'),current=rushSelected?rushGame.mode:state,paused=current==='paused';
- button.disabled=rushSelected?current==='finished':current!=='running'&&!paused;
+ const button=$('pause'),current=activeGame?.mode??state,paused=current==='paused';
+ button.disabled=activeGame?current==='finished':current!=='running'&&!paused;
  button.title=tr(paused?'继续':'暂停');button.setAttribute('aria-label',button.title);button.setAttribute('data-paused',String(paused));
 }
 function updateSoundButton(){const button=$('sound');button.title=tr(cfg.sound?'声音已开启':'声音已关闭');button.setAttribute('aria-pressed',String(cfg.sound));}
 function updateViewButton(){
+ const rushSelected=activeGame?.id==='rush';
  const button=$('view'),mode=rushSelected?'rush':headingView()?cfg.view:'world';
  const label=tr(rushSelected?rushView.label:mode==='perspective'?(cfg.obliqueAffineProjection?'斜俯视仿射':'斜俯视透视'):mode==='heading'?'随瞄准转动':'固定视角');
  button.disabled=!rushSelected&&isRopeMode();
@@ -1186,7 +1220,7 @@ function applyLanguage(){
  }
  refreshPresetStatus();
  refreshInput();refreshOverlayText();updateHud(true);
- if(rushSelected)rushGame.refresh();
+ activeGame?.refresh();
  if(lastAnnouncement)$('announce').textContent=tr(lastAnnouncement.text,lastAnnouncement.values);
  if(lastToast)$('toast').textContent=tr(lastToast.text,lastToast.values);
 }
@@ -1314,6 +1348,9 @@ function ensureAudioContext(){
  if(!audioCtx){const Audio=window.AudioContext||window.webkitAudioContext;if(Audio)audioCtx=new Audio();}
  return audioCtx;
 }
+function usesPierceAudio(){
+ return activeGame?activeGame.id==='platform':isRopeMode();
+}
 function prepareAudioDevice(){
  if(!ensureAudioContext())return;
  if(!audioMaster){
@@ -1330,7 +1367,7 @@ function prepareAudioDevice(){
   }catch(error){for(const node of [master,limiter])try{node.disconnect();}catch{}throw error;}
  }
  audioMaster.gain.value=cfg.sound?1:0;
- if(isRopeMode()){
+ if(usesPierceAudio()){
   prepareRopePierceAudio();
   flushPendingRopePierceSound();
  }else prepareImpactAudio();
@@ -1342,16 +1379,16 @@ function resumeExistingAudio(allowMuted=false){
  try{
   if(audioCtx.state==='suspended'||audioCtx.state==='interrupted'){
    const resumed=audioCtx.resume();
-   if(isRopeMode())resumed.then(flushPendingRopePierceSound,()=>{});
+   if(usesPierceAudio())resumed.then(flushPendingRopePierceSound,()=>{});
    else resumed.catch(()=>{});
-  }else if(isRopeMode())flushPendingRopePierceSound();
+  }else if(usesPierceAudio())flushPendingRopePierceSound();
  }catch{}
 }
 function queueAudioPreparation(afterPaint=false){
- if(rushSelected)return;
+ if(activeGame?.id==='rush')return;
  if(!cfg.sound||document.hidden||audioPreparation.handle!==null)return;
  if(!(window.AudioContext||window.webkitAudioContext))return;
- const rope=isRopeMode(),prepared=rope?ropePierceAudio:impactAudio;
+ const pierce=usesPierceAudio(),prepared=pierce?ropePierceAudio:impactAudio;
  if(prepared?.context===audioCtx&&audioCtx&&(!audioPreparation.requested||audioCtx.state==='running'))return;
  const generation=audioPreparation.generation;
  const prepare=()=>{
@@ -1372,7 +1409,7 @@ function queueAudioPreparation(afterPaint=false){
    });
   });
  }else if(typeof window.requestIdleCallback==='function'){
-  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare,rope?undefined:{timeout:100});
+  audioPreparation.kind='idle';audioPreparation.handle=window.requestIdleCallback(prepare,pierce?undefined:{timeout:100});
  }else{
   audioPreparation.kind='timer';audioPreparation.handle=window.setTimeout(prepare,32);
  }
@@ -1381,7 +1418,7 @@ function deferAudioUnlock(){
  if(!cfg.sound)return;
  audioPreparation.requested=true;
  // Keep the shooting warm-up already queued by the start screen.
- if(isRopeMode())cancelAudioPreparation();
+ if(usesPierceAudio())cancelAudioPreparation();
  queueAudioPreparation(true);
 }
 function unlockAudio(allowMuted=false){
@@ -1389,7 +1426,7 @@ function unlockAudio(allowMuted=false){
  try{
   if(ensureAudioContext()){
    resumeExistingAudio(allowMuted);
-   if(cfg.sound&&!rushSelected&&isRopeMode()&&ropePierceAudio?.context!==audioCtx)prepareAudioDevice();
+   if(cfg.sound&&usesPierceAudio()&&ropePierceAudio?.context!==audioCtx)prepareAudioDevice();
   }
  }catch{}
  if(cfg.sound){audioPreparation.requested=true;queueAudioPreparation(true);}
@@ -1412,7 +1449,8 @@ function impactSoundPan(kind,point){
 function flushPendingRopePierceSound(){
  if(!pendingRopePierce||audioCtx?.state!=='running'||ropePierceAudio?.context!==audioCtx)return;
  const pending=pendingRopePierce;pendingRopePierce=null;
- if(isRopeMode()&&(state==='running'||state==='ending')&&performance.now()-pending.at<=ROPE_PIERCE_MAX_WAIT_MS){
+ const current=activeGame?.mode??state;
+ if(usesPierceAudio()&&(current==='running'||current==='ending')&&performance.now()-pending.at<=ROPE_PIERCE_MAX_WAIT_MS){
   playRopePierceSound(pending.closingSpeed);
  }
 }
@@ -3175,16 +3213,24 @@ function pruneExpiredVisuals(visuals,age){
  visuals.length=count;
  return count;
 }
-function trimOldImpactParticles(key,excess){
- for(const effect of effects){
+function trimOldImpactParticles(key,excess,list=effects,looseDust=null){
+ if(excess<=0)return;
+ let looseCount=0;
+ for(const effect of list){
   if(excess<=0)break;
   if(effect.kind!=='impact')continue;
   const particles=effect[key];
   if(!particles.length)continue;
+  // Both lists are oldest first. Compare ages before dropping a whole batch.
+  while(excess>0&&looseDust&&looseCount<looseDust.length&&looseDust[looseCount].age>=effect.age){
+   looseCount++;excess--;
+  }
+  if(!excess)break;
   const removed=Math.min(excess,particles.length);
   particles.splice(0,removed);
   excess-=removed;
  }
+ if(looseDust&&looseCount+excess>0)looseDust.splice(0,looseCount+excess);
 }
 function capVisualEffects(){
  capEffectCount();
@@ -3211,20 +3257,23 @@ const IMPACT_PREFABS=IMPACT_SHAPES.map(vertices=>{
  for(let j=0;j<vertices.length;j+=2){const k=(j+2)%vertices.length;area+=vertices[j]*vertices[k+1]-vertices[k]*vertices[j+1];}
  return{vertices,area:Math.abs(area)*.5};
 });
-function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage=0,bulletRadius=ACTOR.shotRadius,bulletTeam=0,contactOffset=0,contactParticlesOnly=false){
+function createImpactFragment(vx,vy,lifeRange=.4){
+ const rotation=visualRandom()*TAU,prefab=IMPACT_PREFABS[Math.floor(visualRandom()*IMPACT_PREFABS.length)],color=randomImpactColor();
+ return {area:prefab.area,rotation,vx,vy,x:(visualRandom()-.5)*2,y:(visualRandom()-.5)*2,vertices:prefab.vertices,
+  color,life:.4+visualRandom()*lifeRange,spin:(visualRandom()-visualRandom())*IMPACT_SPIN_MAX};
+}
+function createImpactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage=0,bulletRadius=ACTOR.shotRadius,bulletTeam=0,contactOffset=0,contactParticlesOnly=false,burst){
  if(!(damage>0)||!Number.isFinite(damage))return;
  const amount=clamp(damage,0,1.5),particles=[],mist=[],dust=[],basis=impactScatterBasis(contact,inheritedVx,inheritedVy);
  const charge=clamp(explosionDamage,0,1),normalBoost=15*charge,scatterLimit=85+20*charge;
  const normalAngle=Math.atan2(contact.ny,contact.nx),expected=amount*20,whole=Math.floor(expected),fraction=expected%1;
  const count=whole+(visualRandom()<fraction?1:0);
- for(let i=0;i<count;i++){
+ if(burst)burst(particles,count,contact,inheritedVx,inheritedVy);
+ else for(let i=0;i<count;i++){
   const angle=normalAngle+(visualRandom()<.15?Math.PI:0)+(visualRandom()-.5)*3.3;
-  const speed=5+visualRandom()*(50+20*charge),rotation=visualRandom()*TAU;
-  const prefab=IMPACT_PREFABS[Math.floor(visualRandom()*IMPACT_PREFABS.length)],color=randomImpactColor();
+  const speed=5+visualRandom()*(50+20*charge);
   const sx=basis.x+contact.nx*normalBoost+Math.cos(angle)*speed,sy=basis.y+contact.ny*normalBoost+Math.sin(angle)*speed,limit=Math.min(1,scatterLimit/Math.max(1,Math.hypot(sx,sy)));
-  particles.push({area:prefab.area,rotation,vx:inheritedVx+sx*limit*3,vy:inheritedVy+sy*limit*3,
-   x:(visualRandom()-.5)*2,y:(visualRandom()-.5)*2,vertices:prefab.vertices,
-   color,life:.4+visualRandom()*.4,spin:(visualRandom()-visualRandom())*IMPACT_SPIN_MAX});
+  particles.push(createImpactFragment(inheritedVx+sx*limit*3,inheritedVy+sy*limit*3));
  }
  const mistCount=contactParticlesOnly?0:4+Math.ceil(amount*3);
  for(let i=0;i<mistCount;i++){
@@ -3240,14 +3289,21 @@ function impactEffect(contact,damage,inheritedVx=0,inheritedVy=0,explosionDamage
    flareAt:life*(.12+visualRandom()*.45),flareWidth:.02+visualRandom()*.06,
    flareSharpness:.8+visualRandom()*1.4,flareStrength:.25+visualRandom(),damping:.3+visualRandom()*5.7});
  }
- effects.push({kind:'impact',x:contact.x,y:contact.y,age:-contactOffset,life:1.02,damage:amount,bulletRadius,bulletTeam,contactParticlesOnly,
+ return {kind:'impact',x:contact.x,y:contact.y,age:-contactOffset,life:1.02,damage:amount,bulletRadius,bulletTeam,contactParticlesOnly,
   flashX:(contact.bulletX??contact.x+contact.nx*bulletRadius)-contact.x,flashY:(contact.bulletY??contact.y+contact.ny*bulletRadius)-contact.y,
-  flashVx:contact.vx??inheritedVx,flashVy:contact.vy??inheritedVy,particles,mist,dust});
+  flashVx:contact.vx??inheritedVx,flashVy:contact.vy??inheritedVy,particles,mist,dust};
+}
+function queueImpact(effect){
+ if(!effect)return;
+ effects.push(effect);
  visualEffectsChanged=true;
 }
+function createMeleeImpact(contact,vx,vy,team,closingSpeed,offset=0,minStrength=.08,burst){
+ const strength=clamp(closingSpeed/DEFAULTS.launchSpeed,minStrength,1.5);
+ return createImpactEffect(contact,strength,vx,vy,0,0,team,offset,true,burst);
+}
 function emitRopeHitEffects(contact,vx,vy,team,closingSpeed,offset,damage){
- const strength=clamp(closingSpeed/DEFAULTS.launchSpeed,.08,1.5);
- impactEffect(contact,strength,vx,vy,0,0,team,offset,true);
+ queueImpact(createMeleeImpact(contact,vx,vy,team,closingSpeed,offset));
  if(isHammerMode())addHitShake(damage/COMBAT_DISPLAY_SCALE,team===0,-contact.nx,-contact.ny);
  playRopePierceSound(closingSpeed);
 }
@@ -3560,13 +3616,47 @@ function emitWoundParticle(a,mark){
  addWoundDust({x:a.x+co*lx-si*ly,y:a.y+si*lx+co*ly,vx:a.vx||0,vy:a.vy||0,angle,
   age:Math.max(0,mark.age-(mark.nextEmit??mark.age)),speedScale:Math.sqrt(Math.max(0,1-mark.age/mark.life))});
 }
-function addWoundDust({x,y,vx,vy,angle,age,speedScale=1,opacity=1,size=1,lifeScale=1}){
+function addWoundDust({x,y,vx,vy,angle,age,speedScale=1,opacity=1,size=1,lifeScale=1},particles=woundParticles){
  const scatter=angle+(visualRandom()-.5)*2.2,speed=(35+visualRandom()*55)*speedScale,life=(.4+visualRandom()*.4)*lifeScale;
- woundParticles.push({x,y,age,opacity,
+ particles.push({x,y,age,opacity,
   vx:vx+Math.cos(scatter)*speed,vy:vy+Math.sin(scatter)*speed,radius:(1+visualRandom()*.7)*size,life,colorIndex:Math.floor(visualRandom()*IMPACT_COLORS.length),damping:.3+visualRandom()*1.5,
   flareAt:life*(.12+visualRandom()*.45),flareWidth:.02+visualRandom()*.04,flareSharpness:1,flareStrength:.15+visualRandom()*.2});
- if(woundParticles.length>MAX_WOUND_PARTICLES)woundParticles.splice(0,woundParticles.length-MAX_WOUND_PARTICLES);
- visualEffectsChanged=true;
+ if(particles.length>MAX_WOUND_PARTICLES)particles.splice(0,particles.length-MAX_WOUND_PARTICLES);
+ if(particles===woundParticles)visualEffectsChanged=true;
+}
+const WOUND_DUST_SCALE=2,WOUND_DUST_LIFE_SCALE=1.25;
+// Discrete hits keep emitting from the same spot on the moving target.
+function createHitDustTrails(radius,scale,emit){
+ const DAMAGE_PER_PARTICLE=50,MAX_PARTICLES=60,MAX_RATE=30,EMIT_TIME=.6;
+ const trails=[];
+ let clock=0,nextAt=0;
+ function reset(){
+  trails.length=0;clock=nextAt=0;
+ }
+ function hit(target,nx,ny,damage){
+  if(damage<DAMAGE_PER_PARTICLE)return;
+  const count=Math.min(MAX_PARTICLES,Math.floor(damage/DAMAGE_PER_PARTICLE));
+  trails.push({target,dx:nx*radius,dy:ny*radius,angle:Math.atan2(ny,nx),
+   remaining:count,nextAt:clock,interval:EMIT_TIME/Math.max(1,count-1)});
+ }
+ function update(dt,offset=0){
+  clock+=dt;
+  const now=clock+1e-8;
+  if(now<nextAt)return;
+  let index=-1,earliest=now;
+  for(let i=0;i<trails.length;i++){
+   if(trails[i].nextAt<earliest){earliest=trails[i].nextAt;index=i;}
+  }
+  if(index<0)return;
+  const trail=trails[index],target=trail.target;
+  emit({x:(target.x+trail.dx)*scale,y:(target.y+trail.dy)*scale,
+   vx:target.vx*scale,vy:target.vy*scale,angle:trail.angle,age:-offset,
+   size:WOUND_DUST_SCALE,lifeScale:WOUND_DUST_LIFE_SCALE});
+  nextAt=clock+1/MAX_RATE;
+  if(--trail.remaining===0)trails.splice(index,1);
+  else trail.nextAt=clock+trail.interval;
+ }
+ return {reset,hit,update};
 }
 function actorHitMarkPose(a,mark,shape=bodyShape(a)){
  const angle=(a.aim||0)+mark.angle-shape.angle,co=Math.cos(angle),si=Math.sin(angle);
@@ -3693,7 +3783,7 @@ function resolveHit(b,a,contact,dt){
  const lethal=damage>=a.hp&&(!own||!isPracticeMode());
  addActorHitMark(a,contact,damage);applyImpact(a,b,contact,impactDamage,lethal?2:1);
  const kickX=a.vx-inheritedVx,kickY=a.vy-inheritedVy;
- impactEffect(contact,damage,inheritedVx,inheritedVy,explosionDamage,b.r??ACTOR.shotRadius,b.team,contactOffset);
+ queueImpact(createImpactEffect(contact,damage,inheritedVx,inheritedVy,explosionDamage,b.r??ACTOR.shotRadius,b.team,contactOffset));
  playSound(own&&!spectating?'hurt':'hit',damage,contact);showDamageNumber(contact.x,contact.y,damage,a.team);
  if(own){hits++;if(!isPracticeMode()){a.hp=Math.max(0,a.hp-damage);if(a.hp===0)breakupEffect(a,contact,inheritedVx,inheritedVy,kickX,kickY);}}
  else{a.hp=Math.max(0,a.hp-damage);if(a.hp===0){breakupEffect(a,contact,inheritedVx,inheritedVy,kickX,kickY);if(!isPracticeMode())defeatedEnemy=a;enemy=null;kills++;enemyDelay=.85;}}
@@ -5033,7 +5123,7 @@ function runStartupSlice(deadline){
  else scheduleStartupPreparation();
 }
 function scheduleStartupPreparation(){
- if(rushSelected)return;
+ if(activeGame)return;
  if(startupPreparation.done||startupPreparation.handle!==null||state!=='ready'||isRopeMode()||document.hidden)return;
  if(typeof window.requestIdleCallback!=='function'&&typeof window.setTimeout!=='function')return;
  if(!startupPreparation.job)startupPreparation.job=createStartupAIJob();
@@ -5119,10 +5209,6 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const HAMMER_RING_RESTITUTION = 1;
   const HAMMER_DAMAGE_SPEED = 55;
   const HAMMER_DAMAGE_PER_IMPULSE = 1.5;
-  const HAMMER_DUST_DAMAGE_PER_PARTICLE = 50;
-  const HAMMER_DUST_MAX_PARTICLES = 60;
-  const HAMMER_DUST_MAX_RATE = 30;
-  const HAMMER_DUST_EMIT_TIME = .6;
   const HAMMER_BODY_MASS_RATIO = 1;
   const HAMMER_BODY_INVERSE_MASS = TIP_INVERSE_MASS / HAMMER_MASS_RATIO / HAMMER_BODY_MASS_RATIO;
   const TISSUE_STIFFNESS = 1750;
@@ -5131,8 +5217,6 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   const WOUND_DUST_RATE_PER_DAMAGE = .01;
   const WOUND_DUST_MAX_RATE = 40;
   const WOUND_DUST_RELEASE = .35;
-  const WOUND_DUST_SCALE = 2;
-  const WOUND_DUST_LIFE_SCALE = 1.25;
 
   const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
   const mix = (a, b, t) => a + (b - a) * t;
@@ -5197,10 +5281,8 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   let hammerRetractReadyAt = 0;
   let hammerRetractUntil = 0;
   let stepOffset = 0;
-  let hammerDustClock = 0;
-  let nextHammerDustAt = 0;
   const hitMarks = [];
-  const hammerDustTrails = [];
+  const hammerDust = createHitDustTrails(BODY_RADIUS, scale, onWoundDust);
   const chainLengthGradient = new Float64Array((LINKS + 1) * 2);
 
   function setDifficulty(difficulty) {
@@ -5232,8 +5314,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
     hammerRetractUntil = 0;
     setDifficulty(difficulty);
     hitMarks.length = 0;
-    hammerDustTrails.length = 0;
-    hammerDustClock = nextHammerDustAt = 0;
+    hammerDust.reset();
     rememberPoses();
   }
 
@@ -6167,13 +6248,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
       onHit({
         x: x * scale, y: y * scale, nx, ny, vx: attacker.tip.vx * scale, vy: attacker.tip.vy * scale
       }, target.vx * scale, target.vy * scale, target.team, closing * scale, stepOffset, damage);
-      if (hammer && damage >= HAMMER_DUST_DAMAGE_PER_PARTICLE) {
-        const count = Math.min(HAMMER_DUST_MAX_PARTICLES, Math.floor(damage / HAMMER_DUST_DAMAGE_PER_PARTICLE));
-        hammerDustTrails.push({
-          target, dx: nx * BODY_RADIUS, dy: ny * BODY_RADIUS, angle: Math.atan2(ny, nx),
-          remaining: count, nextAt: hammerDustClock, interval: HAMMER_DUST_EMIT_TIME / Math.max(1, count - 1)
-        });
-      }
+      if (hammer) hammerDust.hit(target, nx, ny, damage);
     }
     if (!mark || clock - mark.at >= HIT_MARK_TIME) {
       mark = { x: 0, y: 0, team: target.team, damage: 0, at: clock };
@@ -6187,29 +6262,7 @@ function createRopeDuel(worldStep,onHit,onWoundDust){
   }
 
   function updateHammerDustTrails(dt = STEP, offset = stepOffset) {
-    hammerDustClock += dt;
-    const now = hammerDustClock + 1e-8;
-    if (now < nextHammerDustAt) return;
-    let nextIndex = -1;
-    let earliest = now;
-    for (let i = 0; i < hammerDustTrails.length; i++) {
-      if (hammerDustTrails[i].nextAt < earliest) {
-        earliest = hammerDustTrails[i].nextAt;
-        nextIndex = i;
-      }
-    }
-    if (nextIndex === -1) return;
-    const trail = hammerDustTrails[nextIndex];
-    const { target } = trail;
-    onWoundDust({
-      x: (target.x + trail.dx) * scale, y: (target.y + trail.dy) * scale,
-      vx: target.vx * scale, vy: target.vy * scale, angle: trail.angle, age: -offset,
-      size: WOUND_DUST_SCALE, lifeScale: WOUND_DUST_LIFE_SCALE
-    });
-    nextHammerDustAt = hammerDustClock + 1 / HAMMER_DUST_MAX_RATE;
-    trail.remaining--;
-    if (trail.remaining === 0) hammerDustTrails.splice(nextIndex, 1);
-    else trail.nextAt = hammerDustClock + trail.interval;
+    hammerDust.update(dt, offset);
   }
 
   function updateWoundTrail(attacker, target) {
@@ -7327,15 +7380,13 @@ function drawLightDust(dust,age,ageOffset=0,paint=ctx){
  }
  paint.globalAlpha=alpha;paint.globalCompositeOperation=composite;
 }
-function drawImpactEffect(e,age=e.age){
- const brightness=ctx.globalAlpha,team=e.bulletTeam===1?1:0;
+function drawImpactParticles(ctx,e,age,phosphor=false,travel=age){
+ const brightness=ctx.globalAlpha;
  const fragmentScale=e.contactParticlesOnly?ROPE_PARTICLE_SCALE:1;
- ctx.save();ctx.translate(e.x,e.y);
- drawMistPuffs(e.mist,age);
  // Fade opacity only: each fragment keeps its individual size and velocity.
  for(const p of e.particles){
   if(age>=p.life)continue;
-  const x=p.x+p.vx*age,y=p.y+p.vy*age,angle=p.rotation+p.spin*age,co=Math.cos(angle),si=Math.sin(angle);
+  const x=p.x+p.vx*travel,y=p.y+p.vy*travel,angle=p.rotation+p.spin*age,co=Math.cos(angle),si=Math.sin(angle);
   const fade=brightness*(1-age/p.life)**.95;
   ctx.fillStyle=p.color;ctx.globalAlpha=fade;ctx.beginPath();
   for(let j=0;j<p.vertices.length;j+=2){
@@ -7343,10 +7394,16 @@ function drawImpactEffect(e,age=e.age){
    if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
   }
   ctx.closePath();ctx.fill();
-  if(cfg.phosphor)drawFragmentHalo(x,y,2+Math.sqrt(p.area)*2.7*fragmentScale,team,fade*.37);
+  if(phosphor)drawFragmentHalo(x,y,2+Math.sqrt(p.area)*2.7*fragmentScale,e.bulletTeam===1?1:0,fade*.37);
  }
- ctx.globalAlpha=brightness;drawLightDust(e.dust,age);
+ ctx.globalAlpha=brightness;drawLightDust(e.dust,age,0,ctx);
+}
+function drawImpactEffect(e,age=e.age){
+ ctx.save();ctx.translate(e.x,e.y);
+ drawMistPuffs(e.mist,age);
+ drawImpactParticles(ctx,e,age,cfg.phosphor);
  if(!e.contactParticlesOnly&&age<.035){
+  const brightness=ctx.globalAlpha,team=e.bulletTeam===1?1:0;
   const flash=brightness*(1-age/.035)**1.5,r=e.bulletRadius??ACTOR.shotRadius,palette=BULLET_COLORS[team];
   const x=(e.flashX||0)+(e.flashVx||0)*age,y=(e.flashY||0)+(e.flashVy||0)*age;
   const glow=bulletGlow(r,palette.solid),extent=glow.extent,composite=ctx.globalCompositeOperation;
@@ -7781,7 +7838,7 @@ function updatePerformanceMonitor(now,cpu){
 }
 document.addEventListener('visibilitychange',resetPerformanceMonitor);
 function frame(now){
- if(rushSelected){rushGame.frame(now);requestAnimationFrame(frame);return;}
+ if(activeGame){activeGame.frame(now);requestAnimationFrame(frame);return;}
  const frameStarted=cfg.showPerformanceMonitor?performance.now():null;
  monitorProfiling=frameStarted!==null;
  if(monitorProfiling)monitorFrameCosts.fill(0);
@@ -7977,7 +8034,7 @@ document.addEventListener('focusin',e=>{
  if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(e.target.tagName)){keys.clear();hammerRetractRequested=false;}
 });
 window.addEventListener('keydown',e=>{
- if(rushSelected){rushGame.keydown(e);return;}
+ if(activeGame){activeGame.keydown(e);return;}
  if(['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY'].includes(document.activeElement?.tagName))return;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
  if(e.repeat&&['Space','Escape','KeyP','KeyR','Enter'].includes(e.code))return;
@@ -8004,14 +8061,14 @@ window.addEventListener('keydown',e=>{
  }
  if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){moveSource='keyboard';keys.add(e.code);refreshInput();}
 });
-window.addEventListener('keyup',e=>{if(rushSelected)rushGame.keyup(e);else keys.delete(e.code);});
+window.addEventListener('keyup',e=>{if(activeGame)activeGame.keyup(e);else keys.delete(e.code);});
 document.addEventListener('visibilitychange',()=>{
- if(rushSelected){if(document.hidden)rushGame.loseFocus();return;}
+ if(activeGame){if(document.hidden)activeGame.loseFocus();return;}
  if(document.hidden){cancelAudioPreparation();pause(true);}
  else{scheduleStartupPreparation();queueAudioPreparation(state!=='ready');}
 });
 window.addEventListener('blur',()=>{
- if(rushSelected){rushGame.loseFocus();return;}
+ if(activeGame){activeGame.loseFocus();return;}
  keys.clear();mouse.down=mouse.rightDown=hammerRetractRequested=false;cancelFireEvents('mouse');cancelFireEvents('anchorHammerBody');
  // Mobile fullscreen UI can take focus while the game is still visible.
  if(!document.hidden&&document.fullscreenElement===playArea&&gamePage.hasAttribute('data-touch'))return;
@@ -8025,8 +8082,8 @@ $('overlay').addEventListener('click',e=>{
 window.addEventListener('gamepadconnected',e=>{if(e.gamepad.mapping==='standard')toast('手柄已连接');else toast('无法识别此手柄的按键，请使用键盘和鼠标。');});
 window.addEventListener('gamepaddisconnected',e=>{if(e.gamepad.index===gamepadIndex)losePad();});
 for(const [id,action] of [['start',startOrResume],['restart',()=>reset(true)],['pause',togglePause]])$(id).addEventListener('click',e=>{
- if(rushSelected){
-  if(id==='restart')rushGame.reset();else rushGame.pause();
+ if(activeGame){
+  if(id==='restart')activeGame.reset();else activeGame.pause();
   $(id).blur();return;
  }
  action();$(id).blur();
@@ -8035,13 +8092,13 @@ for(const [id,action] of [['start',startOrResume],['restart',()=>reset(true)],['
 });
 // Touch browsers may allow playback on pointer release before the click.
 for(const id of ['start','restart','pause','sound'])$(id).addEventListener('pointerup',e=>{
- if(rushSelected)return;
+ if(activeGame)return;
  if(e.pointerType!=='touch')return;
  showTouchControls();
  if(e.isTrusted&&(id!=='sound'||!cfg.sound))unlockAudio(id==='sound');
 });
 $('view').addEventListener('click',e=>{
- if(rushSelected){
+ if(activeGame?.id==='rush'){
   rushView=RUSH_VIEWS[(RUSH_VIEWS.indexOf(rushView)+1)%RUSH_VIEWS.length];
   gamePage.dataset.rush=rushView.id;
   updateViewButton();rushGame.resize();saveSettings();e.currentTarget.blur();
@@ -8673,7 +8730,6 @@ function createRushGame(){
   if(key==='KeyR')reset();
   else if(key==='Space'||key==='KeyP'){if(mode==='finished')reset();else pause();}
   else if(key==='Escape'&&!document.fullscreenElement&&mode==='running')pause();
-  else if(key==='KeyM')$('sound').click();
   else if(key==='KeyF')$('fullscreen').click();
  }
  function keyup(e){
@@ -8752,31 +8808,606 @@ function createRushGame(){
   if(dirty){render(mode==='running'?carry/STEP:1);dirty=false;}
  }
  return {
-  get mode(){return mode;},
+  id:'rush',get mode(){return mode;},
   enter(){keys.clear();reset();resize();},
   leave(){keys.clear();clearControls();},
   frame,keydown,keyup,loseFocus,pause,reset,resize,refresh
  };
 }
 
-function updateModeButtons(){
- $('shoot-mode').setAttribute('aria-pressed',String(!rushSelected&&!isRopeMode()));
- $('rope-mode').setAttribute('aria-pressed',String(!rushSelected&&isRopeMode()));
- $('rush-mode').setAttribute('aria-pressed',String(rushSelected));
+// Side-view duel. Movement never reads the attack direction and vice versa.
+function createPlatformGame(worldStep){
+ const canvas=$('platform-game'),ctx=canvas.getContext('2d',{alpha:false}),colors=STANDARD_COLORS;
+ // Advance fighters at 240 Hz, keeping particles at 120 Hz and blade samples at 480 Hz.
+ const STEP=worldStep/2,TRAIL_SAMPLES=2;
+ const STUN_DRAG=Math.sqrt(.985),CAMERA_DECAY=Math.exp(-STEP/.07),LIFT_BLEND=1-Math.exp(-STEP/.1);
+ // Mode selection can interrupt the main game's idle sprite preparation.
+ for(let i=0;i<IMPACT_COLORS.length;i++)getLightDustSprite(i);
+ const R=21,HP=10000,JUMPS=2,REACH=100,SLASH_TIME=.15,INTERVAL=.4;
+ const HALF_ARC=Math.PI/2,TRAIL_TIME=.2,TRAIL_WIDTH=3;
+ const DOUBLE_TAP_MS=220,HEAVY_TIME=.2,HEAVY_RECOVERY={thrust:.6,reverse:.4};
+ const THRUST_REACH=180,ALIGN_TIME=HEAVY_TIME/6,THRUST_PEAK=HEAVY_TIME*2/3;
+ const trailColors=['#d3f8fa','#ffe7d4'];
+ const DASH_TIME=.115,DASH_BOOST=680;
+ const DAMAGE_PER_SPEED=.5;
+ // Match stationary peak damage across the slower return arc and the straight thrust.
+ const SLASH_PEAK_SPEED=2740,THRUST_PEAK_SPEED=1.5*(THRUST_REACH-R)/(THRUST_PEAK-ALIGN_TIME);
+ const DAMAGE_SCALE={slash:1,reverse:1.2*HEAVY_TIME/SLASH_TIME,thrust:1.5*SLASH_PEAK_SPEED/THRUST_PEAK_SPEED};
+ const FLOOR=634,GRAVITY=2660;
+ const opponent=$('platform-opponent');
+ const levels={
+  easy:  {think:.15,windup:.16,lead:0},
+  normal:{think:.10,windup:.09,lead:.075},
+  hard:  {think:.06,windup:.05,lead:.10}
+ };
+ const camera={x:0,lift:0};
+ const directions={KeyO:[0,-1],KeyK:[-1,0],KeyL:[0,1],Semicolon:[1,0]};
+ const movement=new Set(['KeyW','Space','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight']);
+ const held=new Set();
+ const woundDust=[];
+ const hitDust=createHitDustTrails(R,1,p=>{
+  addWoundDust(p,woundDust);
+  capPlatformParticles();
+ });
+ let hero,bot,mode,previousMode,last,carry,particleTime,freeze,dirty,impacts,damageLabels;
+ let jumpBuffer,dashPressed,queuedCut,level;
+ function fighter(team,x){
+  return {team,x,y:FLOOR-R,vx:0,vy:0,face:team?-1:1,lastTip:null,ground:true,jumpsLeft:JUMPS,
+   hp:HP,dash:0,dashWait:0,stun:0,flash:0,cut:null,cooldown:0,warning:null,
+   color:team?colors.enemy:colors.player};
+ }
+ function clearInput(){
+  held.clear();jumpBuffer=0;dashPressed=false;queuedCut=null;
+  if(hero?.cut){hero.cut.follow=false;hero.cut.pressedAt=undefined;}
+ }
+ function setBotLevel(){
+  level=levels[opponent.value];
+  bot.think=0;bot.warning=null;bot.axis=0;bot.fast=false;
+ }
+ function reset(){
+  clearInput();
+  pendingRopePierce=null;
+  hero=fighter(0,300);bot=fighter(1,900);
+  setBotLevel();
+  camera.x=hero.x+60;camera.lift=0;
+  bot.jumpWait=level?0:1.5;
+  hitDust.reset();woundDust.length=0;
+  mode='ready';carry=particleTime=freeze=0;impacts=[];damageLabels=[];last=performance.now();
+  refresh();
+ }
+ function refresh(){
+  dirty=true;updatePauseButton();
+  const finished=mode==='finished',overlay=$('platform-overlay');
+  $('platform-keys').hidden=mode!=='paused';
+  overlay.hidden=!finished&&mode!=='paused';
+  if(overlay.hidden)return;
+  overlay.dataset.state=mode;
+  $('platform-title').textContent=tr(!finished?'已暂停':hero.hp?'你赢了':bot.hp?'你输了':'平局');
+  $('platform-continue').textContent=tr(finished?'再来一局':'继续');
+ }
+ function pause(){
+  if(mode==='finished')return;
+  clearInput();
+  if(mode==='paused'){mode=previousMode;last=performance.now();}
+  else{previousMode=mode;mode='paused';}
+  refresh();
+ }
+ function loseFocus(){
+  clearInput();if(mode==='running')pause();
+ }
+ $('platform-continue').addEventListener('click',()=>{
+  if(mode==='finished')reset();else pause();
+  canvas.focus({preventScroll:true});
+ });
+ opponent.addEventListener('change',()=>{
+  opponent.blur();
+  if(level&&levels[opponent.value])setBotLevel();
+  else reset();
+  saveSettings();
+ });
+ function keydown(e){
+  const key=e.code;
+  if(e.ctrlKey||e.altKey||e.metaKey||e.target===opponent)return;
+  if((key==='Space'||key==='Enter')&&e.target.closest?.('button'))return;
+  if(key==='Space')e.preventDefault();
+  if(e.repeat)return;
+  if(key==='KeyR'||(mode==='finished'&&(key==='Space'||key==='Enter'))){reset();return;}
+  if(key==='KeyP'||(key==='Escape'&&!document.fullscreenElement)){pause();return;}
+  if(key==='KeyF'){$('fullscreen').click();return;}
+  if(mode==='paused'||mode==='finished'||(!movement.has(key)&&!directions[key]))return;
+  e.preventDefault();
+  if(mode==='ready'){
+   if(e.isTrusted)unlockAudio();
+   mode='running';last=performance.now();refresh();
+  }
+  held.add(key);
+  if(directions[key]){
+   const [x,y]=directions[key];
+   const dx=x||Number(held.has('Semicolon'))-Number(held.has('KeyK'));
+   const dy=y||Number(held.has('KeyL'))-Number(held.has('KeyO'));
+   // Only taps on the same axis chain. A perpendicular key can still form a diagonal.
+   const cut=hero.cut;
+   const first=[cut,queuedCut].find(c=>c?.pressedAt!=null&&e.timeStamp-c.pressedAt<=DOUBLE_TAP_MS&&
+    dx*c.dir[1]===dy*c.dir[0]);
+   if(first){
+    first.follow||=dx*first.dir[0]+dy*first.dir[1]>0?'thrust':'reverse';
+    if(first===cut)queuedCut=null;
+    return;
+   }
+   // Let the second key complete a diagonal during the opening of a single swing.
+   if(dx&&dy&&cut&&!cut.opener&&!cut.follow&&!cut.hit&&cut.age<.04)aimCut(hero,dx,dy);
+   else queuedCut={dir:[dx,dy],pressedAt:e.timeStamp,ttl:.105};
+   return;
+  }
+  if(key==='KeyW'||key==='Space')jumpBuffer=.11;
+  if(key==='ShiftLeft'||key==='ShiftRight')dashPressed=true;
+ }
+ function advanceTimers(a){
+  for(const name of ['dash','dashWait','stun','flash','cooldown'])a[name]=Math.max(0,a[name]-STEP);
+  if(a.cooldown<1e-9)a.cooldown=0;
+  if(a.cut){
+   a.cut.age+=STEP;
+   if(a.cut.opener)a.cut.opener.age+=STEP;
+   if(a.cut.age>=a.cut.duration+TRAIL_TIME-1e-9)endCut(a);
+  }
+ }
+ function endCut(a){
+  if(!a.cut)return;
+  const cut=a.cut.kind==='thrust'&&a.cut.age<ALIGN_TIME?a.cut.opener:a.cut;
+  a.lastTip=trailOffset(cut,Math.min(cut.duration,cut.age));
+  a.cut=null;
+ }
+ function aimCut(a,dx,dy){
+  const prev=a.cut,scale=1/Math.hypot(dx,dy);
+  // Both starts are equally far from the pivot. Pick the one on the last tip's side.
+  const last=a.lastTip,side=last?Math.sign(last.x*dy-last.y*dx):0;
+  const arc=HALF_ARC*(side||dx||dy*(a.team?-1:1));
+  a.cut={...prev,dir:[dx*scale,dy*scale],arc,trail:[]};
+  dirty=true;
+  // Re-aim the opening from the rim without losing the fighter's motion or restarting the swing.
+  for(const p of prev.trail){
+   const from=trailOffset(prev,p.age);
+   addTrailPoint(a.cut,p.age,p.x-from.x,p.y-from.y);
+  }
+ }
+ function slash(a,{dir,pressedAt,follow}){
+  a.cut={kind:'slash',age:0,duration:SLASH_TIME,hit:false,pressedAt,follow,trail:[]};
+  aimCut(a,...dir);
+  a.cooldown=INTERVAL;
+ }
+ function followUp(a){
+  const opener=a.cut;
+  if(!opener?.follow||opener.age<opener.duration-1e-9)return;
+  const kind=opener.follow;
+  // Keep the rotation so a reverse slash starts where the opener ended.
+  const dir=kind==='reverse'?[-opener.dir[0],-opener.dir[1]]:opener.dir;
+  a.cut={opener,kind,dir,arc:opener.arc,age:0,duration:HEAVY_TIME,hit:false,trail:[]};
+  a.cooldown=HEAVY_TIME+HEAVY_RECOVERY[kind];
+ }
+ function steer(a,axis,brake){
+  const player=a===hero,speed=player?600:280,over=Math.max(0,Math.abs(a.vx)-speed);
+  // Keep the player's coast time at full speed independent of active steering.
+  const drag=player?(a.ground?1100:325):(a.ground?680:200);
+  let accel=player?(a.ground?7200:4800):(a.ground?2600:1850);
+  if(brake||axis*a.vx<0)accel=player?(a.ground?9000:6000):(a.ground?3600:2400);
+  else if(!axis)accel=drag;
+  else if(over)accel=drag*.45;
+  // Excess speed decays in addition to the chosen input, never in place of it.
+  const change=(accel+over*(a.ground?7:4.5))*STEP;
+  a.vx+=clamp(axis*speed-a.vx,-change,change);
+ }
+ function move(a,axis,jump,fast,dash,brake=false){
+  const isHero=a===hero;
+  a.px=a.x;a.py=a.y;
+  if(!a.stun){
+   if(axis&&!a.dash)a.face=axis;
+   if(jump&&a.jumpsLeft>0){
+    a.jumpsLeft--;
+    a.vy=Math.min(a.vy,-1030);a.ground=false;
+    if(isHero){jumpBuffer=0;a.jumping=true;}
+   }
+   if(dash&&!a.dashWait&&!brake){a.dash=DASH_TIME;a.dashWait=.48;}
+   if(brake)a.dash=0;
+   if(a.dash){
+    // Deliver the boost over the dash, strongest at launch, preserving entry velocity.
+    const now=a.dash/DASH_TIME,next=Math.max(0,a.dash-STEP)/DASH_TIME;
+    a.vx+=a.face*DASH_BOOST*(now*now-next*next);
+   }else steer(a,axis,brake);
+  }else a.vx*=STUN_DRAG;
+  a.x=clamp(a.x+a.vx*STEP,R,VIEW_W-R);
+  if(a.x===R||a.x===VIEW_W-R)a.vx=0;
+  // Fast fall pulls through the apex without snapping the vertical velocity.
+  const fallingFast=fast&&!a.stun&&!a.ground;
+  if(a.jumping&&!held.has('KeyW')&&!held.has('Space')){
+   if(!fallingFast)a.vy=Math.max(a.vy,-340);
+   a.jumping=false;
+  }
+  if(a.vy<1220)a.vy=Math.min(1220,a.vy+(fallingFast?8000:GRAVITY)*STEP);
+  if(a.vy>=0)a.jumping=false;
+  a.y+=a.vy*STEP;
+  if(a.y<R){a.y=R;a.vy=Math.max(0,a.vy);}
+  a.ground=a.y+R>=FLOOR;
+  if(a.ground){a.y=FLOOR-R;a.vy=0;a.jumpsLeft=JUMPS;}
+ }
+ function separateFighters(a,b){
+  const dx=b.x-a.x,dy=b.y-a.y;
+  if(dx*dx+dy*dy>=4*R*R)return;
+  const n=(dx||dy)?unit(dx,dy):unit(b.px-a.px,b.py-a.py);
+  // Keep the full diameter between centers even if one ball is against a wall.
+  const rx=R*n.x,ry=R*n.y,marginX=R+Math.abs(rx),marginY=R+Math.abs(ry);
+  const x=clamp((a.x+b.x)/2,marginX,VIEW_W-marginX);
+  const y=clamp((a.y+b.y)/2,marginY,FLOOR-marginY);
+  a.x=x-rx;a.y=y-ry;b.x=x+rx;b.y=y+ry;
+  // Cancel only the closing velocity. Tangential motion can carry a jump over the other ball.
+  const push=Math.max(0,(a.vx-b.vx)*n.x+(a.vy-b.vy)*n.y)/2;
+  a.vx-=push*n.x;a.vy-=push*n.y;
+  b.vx+=push*n.x;b.vy+=push*n.y;
+  for(const body of [a,b]){
+   body.ground=body.y>=FLOOR-R-1e-9;
+   if(body.ground){
+    body.y=FLOOR-R;body.vy=Math.min(body.vy,0);
+    body.jumpsLeft=JUMPS;
+   }
+  }
+ }
+ function playerStep(){
+  const left=held.has('KeyA'),right=held.has('KeyD');
+  move(hero,Number(right)-Number(left),jumpBuffer>0,held.has('KeyS'),dashPressed,left&&right);
+  if(!hero.stun||!hero.jumpsLeft)jumpBuffer=Math.max(0,jumpBuffer-STEP);
+  dashPressed=false;
+  followUp(hero);
+  if(queuedCut){
+   if(!hero.cooldown&&!hero.stun){slash(hero,queuedCut);queuedCut=null;}
+   else if((queuedCut.ttl-=STEP)<=0)queuedCut=null;
+  }
+ }
+ function botForecast(t){
+  const x=a=>clamp(a.x+a.vx*t,R,VIEW_W-R);
+  const y=a=>clamp(a.y+a.vy*t+GRAVITY*t*t/2,R,FLOOR-R);
+  let dx=x(hero)-x(bot);
+  if(hero.ground&&bot.ground){
+   const side=Math.sign(hero.x-bot.x);
+   dx=side*Math.max(2*R,side*dx);
+  }
+  return {x:dx,y:y(hero)-y(bot)};
+ }
+ function threatensBot(cut){
+  if(!cut)return false;
+  if(cut.opener&&threatensBot(cut.opener))return true;
+  if(cut.hit||cut.trail.length<2)return false;
+  // Avoid running into a fading trail even after its owner has moved away.
+  const t=level.think;
+  if(trailContact(cut.trail,cut.age+t,bot.x+bot.vx*t,bot.y+bot.vy*t,bot.vx,bot.vy))return true;
+  const [ux,uy]=cut.dir,dx=bot.x-hero.x,dy=bot.y-hero.y;
+  const along=dx*ux+dy*uy,reach=cut.kind==='thrust'?THRUST_REACH:REACH;
+  return cut.age<cut.duration&&along>0&&along<reach+R+35&&Math.abs(dx*uy-dy*ux)<2*R+12;
+ }
+ function planBotFollow(){
+  const cut=bot.cut;
+  if(cut?.kind!=='slash'||cut.follow||cut.age<.09||cut.age*1000>DOUBLE_TAP_MS)return;
+  const [ux,uy]=cut.dir;
+  const target=botForecast(Math.max(0,SLASH_TIME-cut.age)+.08);
+  const along=target.x*ux+target.y*uy,across=Math.abs(target.x*uy-target.y*ux);
+  if(along>2*R&&along<THRUST_REACH+R&&across<R)cut.follow='thrust';
+  else if(level===levels.hard&&along<0&&along>-REACH-R&&across<2*R)cut.follow='reverse';
+ }
+ function decideBot(){
+  const easy=level===levels.easy,hard=level===levels.hard;
+  const dx=hero.x-bot.x,dy=hero.y-bot.y,side=Math.sign(dx)||bot.face,gap=Math.abs(dx);
+  const room=side>0?bot.x-R:VIEW_W-R-bot.x;
+  const busy=bot.warning||(bot.cut&&bot.cut.age<bot.cut.duration);
+  const danger=hard&&threatensBot(hero.cut);
+  let axis=gap>85?side:gap<55?-side:0,jump=false,dash=false;
+  if(!easy&&!danger)planBotFollow();
+  if(!busy&&!bot.cut?.follow){
+   const target=botForecast(level.lead),range=Math.hypot(target.x,target.y);
+   const canJump=bot.jumpWait<=0&&bot.jumpsLeft>0&&(bot.ground||hard&&bot.vy>-150);
+   const opening=hero.cooldown>.12&&!hero.stun&&(!hero.cut||hero.cut.age>=hero.cut.duration);
+   if(danger){
+    jump=canJump&&room<120;
+    axis=jump?side:-side;
+    dash=!jump&&room>100&&gap<145;
+   }else if(bot.cooldown<=level.windup&&
+      (range<REACH+R-4||hard&&opening&&range<THRUST_REACH-10)){
+    const angle=Math.round(Math.atan2(target.y,target.x)/(Math.PI/4))*Math.PI/4;
+    bot.warning={dir:[Math.round(Math.cos(angle)),Math.round(Math.sin(angle))],time:level.windup};
+    if(easy)axis=0;
+   }else if(!easy&&bot.cooldown>level.windup&&gap<145&&room>65){
+    axis=-side;
+   }else if(canJump&&dy<-110&&hero.vy<100&&gap<235){
+    jump=true;
+   }else if(!easy&&axis===side&&Math.abs(dy)<95){
+    dash=gap>360||hard&&opening&&gap>175;
+   }
+  }
+  if(jump)bot.jumpWait=hard ? .32 : .65;
+  bot.axis=axis;
+  bot.fast=!easy&&!jump&&!bot.ground&&dy>95&&gap<160;
+  return {jump,dash};
+ }
+ function botStep(){
+  bot.jumpWait-=STEP;
+  if(!level){
+   const axis=bot.x<=R?1:bot.x>=VIEW_W-R?-1:bot.face;
+   const jump=bot.ground&&!bot.stun&&bot.jumpWait<=0;
+   if(jump)bot.jumpWait=1.5+Math.random();
+   move(bot,axis,jump,false,false);
+   return;
+  }
+  let jump=false,dash=false;
+  if(bot.stun)bot.think=0;
+  else if((bot.think-=STEP)<=1e-9){
+   bot.think=level.think;
+   ({jump,dash}=decideBot());
+  }
+  move(bot,bot.axis,jump,bot.fast,dash,bot.axis===0&&!bot.dash);
+  followUp(bot);
+  if(bot.warning&&(bot.warning.time-=STEP)<=0&&!bot.cooldown){
+   slash(bot,bot.warning);bot.warning=null;
+  }
+ }
+ function trailOffset(cut,age){
+  const [dx,dy]=cut.dir;
+  if(cut.kind==='thrust'){
+   const t=clamp((age-ALIGN_TIME)/(THRUST_PEAK-ALIGN_TIME),0,1);
+   const length=R+(THRUST_REACH-R)*t*t*(3-2*t);
+   return {x:dx*length,y:dy*length};
+  }
+  const t=age/cut.duration,sweep=t*t*(6+t*(3*t-8));
+  // Half an ellipse centered on the fighter, with both ends on the rim.
+  const phi=cut.arc*(2*sweep-1),along=REACH*Math.cos(phi),across=R*Math.sin(phi);
+  return {x:along*dx-across*dy,y:along*dy+across*dx};
+ }
+ function trailStrength(now,at){
+  return clamp(1-(now-at)/TRAIL_TIME,0,1);
+ }
+ function setTrailNormal(p,before,after){
+  const dx=after.x-before.x,dy=after.y-before.y;
+  const scale=TRAIL_WIDTH/2/(Math.hypot(dx,dy)||1);
+  p.nx=-dy*scale;p.ny=dx*scale;
+ }
+ function addTrailPoint(cut,age,x,y){
+  const trail=cut.trail,n=trail.length,p=trailOffset(cut,age);
+  p.age=age;p.x+=x;p.y+=y;
+  if(n){
+   const prev=trail[n-1];
+   p.dx=p.x-prev.x;p.dy=p.y-prev.y;p.len2=p.dx*p.dx+p.dy*p.dy;
+   // The middle point's neighbors are now fixed until it becomes the tail.
+   if(n>1)setTrailNormal(prev,trail[n-2],p);
+  }
+  trail.push(p);
+ }
+ function trailContact(trail,age,x,y,vx,vy){
+  // The newest segment touching the target wins. Its slope in world space
+  // includes both the swing and the attacker's movement when it was drawn.
+  for(let i=trail.length-1;i>0;i--){
+   const p=trail[i-1],q=trail[i];
+   if(q.age>age)continue;
+   if(q.age<=age-TRAIL_TIME)break;
+   const {dx,dy,len2}=q;
+   if(!len2)continue;
+   const t=clamp(((x-p.x)*dx+(y-p.y)*dy)/len2,0,1);
+   const cx=p.x+dx*t,cy=p.y+dy*t;
+   if(cy>FLOOR||(x-cx)**2+(y-cy)**2>(R+TRAIL_WIDTH/2)**2)continue;
+   const dt=q.age-p.age,tipVx=dx/dt,tipVy=dy/dt;
+   const speed=Math.hypot(tipVx-vx,tipVy-vy)*trailStrength(age,p.age+t*dt);
+   if(speed>0){
+    let n=unit(cx-x,cy-y);
+    if(!n.d)n=unit(vx-tipVx,vy-tipVy);
+    return {speed,x:x+n.x*R,y:y+n.y*R,nx:n.x,ny:n.y,vx:tipVx,vy:tipVy};
+   }
+  }
+  return null;
+ }
+ function stepTrail(a,b,cut=a.cut){
+  if(!cut)return null;
+  const lingering=cut.opener&&stepTrail(a,b,cut.opener);
+  const ax=(a.x-a.px)/STEP,ay=(a.y-a.py)/STEP;
+  const bx=(b.x-b.px)/STEP,by=(b.y-b.py)/STEP;
+  let strike=null;
+  // Drawing and damage share the same world-space trail segments.
+  for(let i=cut.age===0?TRAIL_SAMPLES:1;i<=TRAIL_SAMPLES;i++){
+   const back=STEP*(1-i/TRAIL_SAMPLES),age=Math.max(0,cut.age-back);
+   const active=cut.kind==='thrust'?age>=ALIGN_TIME&&age<=THRUST_PEAK+1e-9:age<=cut.duration+1e-9;
+   if(active)addTrailPoint(cut,age,a.x-ax*back,a.y-ay*back);
+   if(!cut.hit&&!strike)strike=trailContact(cut.trail,age,b.x-bx*back,b.y-by*back,bx,by);
+  }
+  while(cut.trail.length&&cut.trail[0].age<=cut.age-TRAIL_TIME)cut.trail.shift();
+  if(!strike)return lingering;
+  strike.cut=cut;
+  return strike;
+ }
+ function moveFragment(p,floor,dt){
+  p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=950*dt;
+  if(p.y>floor){p.y=2*floor-p.y;p.vy=-Math.abs(p.vy)*.55;}
+ }
+ function capPlatformParticles(){
+  let fragments=0,dust=woundDust.length;
+  for(const e of impacts){fragments+=e.particles.length;dust+=e.dust.length;}
+  trimOldImpactParticles('particles',fragments-MAX_VISUAL_FRAGMENTS,impacts);
+  trimOldImpactParticles('dust',dust-MAX_LIGHT_DUST,impacts,woundDust);
+ }
+ function burstFragments(particles,count,contact,vx,vy){
+  const [ux,uy]=contact.cut.dir,aim=Math.atan2(uy,ux);
+  for(let i=0;i<count;i++){
+   const angle=aim+((i+visualRandom())/count-.5)*3.9,speed=130+visualRandom()*490;
+   const p=createImpactFragment(Math.cos(angle)*speed,Math.sin(angle)*speed,.2);
+   // Start with the same visible spread as the former 23 ms streaks.
+   moveFragment(p,FLOOR-contact.y,.023);
+   p.vx+=vx;p.vy+=vy;
+   particles.push(p);
+  }
+ }
+ function hit(a,b,contact){
+  const [ux,uy]=contact.cut.dir;
+  const previousHP=Math.ceil(b.hp);
+  const directionScale=!uy?1:ux?1.05:1.1;
+  const damage=contact.speed*DAMAGE_PER_SPEED*DAMAGE_SCALE[contact.cut.kind]*directionScale;
+  b.hp=Math.max(0,b.hp-damage);
+  const amount=previousHP-Math.ceil(b.hp);
+  if(amount>0)damageLabels.push({x:clamp(b.x,30,VIEW_W-30),y:b.y-R-36,text:String(amount),color:a.color,age:0});
+  contact.cut.hit=true;b.stun=.16;b.flash=.18;b.warning=null;b.dash=0;
+  impacts.push(createMeleeImpact(contact,b.vx,b.vy,b.team,contact.speed,0,5/20,burstFragments));
+  capPlatformParticles();
+  hitDust.hit(b,contact.nx,contact.ny,amount);
+  const launch=unit(ux,uy||-.35),impulse=1500*(1-Math.exp(-contact.speed/1650));
+  b.ground=false;b.jumping=false;
+  b.vx+=launch.x*impulse;b.vy+=launch.y*impulse;
+  freeze=.043;
+  playRopePierceSound(contact.speed);
+ }
+ function updatePlatformParticles(){
+  let active=0;
+  for(const e of impacts){
+   e.age+=worldStep;
+   let live=0;
+   for(const p of e.particles){
+    if(e.age>=p.life)continue;
+    moveFragment(p,FLOOR-e.y,worldStep);
+    e.particles[live++]=p;
+   }
+   e.particles.length=live;
+   if(e.age>=.4)pruneExpiredVisuals(e.dust,e.age);
+   if(live||e.dust.length)impacts[active++]=e;
+  }
+  impacts.length=active;
+  let live=0;
+  for(const p of woundDust){
+   p.age+=worldStep;
+   if(p.age<p.life)woundDust[live++]=p;
+  }
+  woundDust.length=live;
+  hitDust.update(worldStep);
+ }
+ function tick(){
+  particleTime+=STEP;
+  if(particleTime>=worldStep){particleTime-=worldStep;updatePlatformParticles();}
+  if(freeze>0){freeze-=STEP;return;}
+  for(const label of damageLabels)label.age+=STEP;
+  while(damageLabels.length&&damageLabels[0].age>=.85)damageLabels.shift();
+  advanceTimers(hero);advanceTimers(bot);
+  if(!hero.hp||!bot.hp){
+   // Bodies stop on a knockout, but the winning trail can still finish its arc.
+   for(const a of [hero,bot]){a.px=a.x;a.py=a.y;}
+   stepTrail(hero,bot);stepTrail(bot,hero);
+   if((hero.hp?bot:hero).flash<=0){mode='finished';clearInput();refresh();}
+   return;
+  }
+  playerStep();botStep();separateFighters(hero,bot);
+  // Follow the player alone. A short hop leaves the floor still.
+  camera.x=hero.x+clamp((camera.x-hero.x)*CAMERA_DECAY,-72,72);
+  const lift=Math.max(0,FLOOR-R-hero.y-90)*.3;
+  camera.lift+=(lift-camera.lift)*LIFT_BLEND;
+  const playerHit=stepTrail(hero,bot),botHit=stepTrail(bot,hero);
+  if(playerHit)hit(hero,bot,playerHit);
+  if(botHit)hit(bot,hero,botHit);
+  if(playerHit)endCut(bot);
+  if(botHit)endCut(hero);
+ }
+ function drawStage(){
+  ctx.fillStyle='#192123';ctx.fillRect(0,FLOOR,VIEW_W,VIEW_H-FLOOR);
+  ctx.fillStyle=colors.reflect;ctx.fillRect(0,FLOOR,VIEW_W,2);
+ }
+ function drawTrail(a,cut=a.cut){
+  if(!cut)return;
+  if(cut.opener)drawTrail(a,cut.opener);
+  const {age,trail}=cut;
+  if(trail.length>1){
+   const tail=trail[0],head=trail[trail.length-1];
+   const light=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
+   light.addColorStop(0,trailColors[a.team]);light.addColorStop(.55,trailColors[a.team]);light.addColorStop(1,'#fff');
+   ctx.fillStyle=light;
+   setTrailNormal(tail,tail,trail[1]);
+   setTrailNormal(head,trail[trail.length-2],head);
+   for(let i=0;i<trail.length-1;i+=4){
+    const end=Math.min(i+4,trail.length-1);
+    ctx.globalAlpha=trailStrength(age,(trail[i].age+trail[end].age)/2);
+    ctx.beginPath();
+    for(let j=i;j<=end;j++){const p=trail[j];ctx.lineTo(p.x+p.nx,p.y+p.ny);}
+    if(end===trail.length-1){
+     const angle=Math.atan2(head.ny,head.nx);
+     ctx.arc(head.x,head.y,TRAIL_WIDTH/2,angle,angle-Math.PI,true);
+    }
+    for(let j=end;j>=i;j--){const p=trail[j];ctx.lineTo(p.x-p.nx,p.y-p.ny);}
+    ctx.closePath();ctx.fill();
+   }
+   ctx.globalAlpha=1;
+  }
+ }
+ function drawFighter(a){
+  ctx.drawImage(getActorTintSprite(a.team),a.x-R,a.y-R,R*2,R*2);
+  if(a.flash>0){
+   ctx.save();ctx.globalAlpha=a.flash/.18;ctx.globalCompositeOperation='lighter';
+   ctx.drawImage(getActorTintSprite(a.team,true),a.x-R,a.y-R,R*2,R*2);
+   ctx.restore();
+  }
+ }
+ function drawHealth(a){
+  ctx.save();ctx.globalAlpha=.7;ctx.fillStyle=a.color;
+  ctx.textAlign='center';ctx.textBaseline='bottom';ctx.font='500 14px system-ui, sans-serif';
+  ctx.fillText(String(Math.ceil(a.hp)),a.x,a.y-R-7);
+  ctx.restore();
+ }
+ function draw(){
+  ctx.setTransform(canvas.width/VIEW_W,0,0,canvas.height/VIEW_H,0,0);
+  ctx.fillStyle=colors.bg;ctx.fillRect(0,0,VIEW_W,VIEW_H);
+  ctx.translate(VIEW_W/2-camera.x,camera.lift);
+  drawStage();
+  ctx.save();ctx.beginPath();
+  ctx.rect(-THRUST_REACH,-THRUST_REACH,VIEW_W+2*THRUST_REACH,FLOOR+THRUST_REACH);ctx.clip();
+  drawFighter(bot);drawFighter(hero);
+  drawTrail(bot);drawTrail(hero);
+  drawLightDust(woundDust,null,0,ctx);
+  for(const e of impacts){
+   ctx.save();ctx.translate(e.x,e.y);drawImpactParticles(ctx,e,e.age,false,0);ctx.restore();
+  }
+  ctx.restore();
+  drawHealth(bot);drawHealth(hero);
+  ctx.lineWidth=2;
+  ctx.textAlign='center';ctx.font='500 17px system-ui, sans-serif';ctx.strokeStyle=colors.bg;
+  for(const label of damageLabels){
+   const y=Math.max(20,label.y-label.age*84);
+   ctx.globalAlpha=Math.min(1,(.85-label.age)/.35);ctx.fillStyle=label.color;
+   ctx.strokeText(label.text,label.x,y);ctx.fillText(label.text,label.x,y);
+  }
+  ctx.globalAlpha=1;
+ }
+ function resize(){
+  const w=Math.max(1,Math.round(canvas.getBoundingClientRect().width*Math.min(devicePixelRatio||1,2)));
+  canvas.width=w;canvas.height=Math.round(w*VIEW_H/VIEW_W);dirty=true;
+ }
+ function frame(now){
+  if(mode==='running'){
+   carry+=clamp((now-last)/1000,0,.1);
+   while(carry>=STEP&&mode==='running'){tick();carry-=STEP;dirty=true;}
+  }
+  last=now;
+  if(dirty){draw();dirty=false;}
+ }
+ return {
+  id:'platform',get mode(){return mode;},
+  enter(){reset();resize();},leave:clearInput,
+  frame,keydown,keyup(e){held.delete(e.code);},loseFocus,pause,reset,resize,refresh
+ };
 }
-function enterRush(){
- rushGame??=createRushGame();
- rushSelected=true;state='ready';pendingRopePierce=null;
+
+function updateModeButtons(){
+ const selected=activeGame?.id??(isRopeMode()?'rope':'shoot');
+ for(const button of document.querySelectorAll('.mode-button'))button.setAttribute('aria-pressed',String(button.id===selected+'-mode'));
+}
+function enterGame(id){
+ if(activeGame){activeGame.leave();delete gamePage.dataset[activeGame.id];}
+ activeGame=id==='rush'?(rushGame??=createRushGame()):(platformGame??=createPlatformGame(STEP));
+ state='ready';pendingRopePierce=null;
  stopStartupPreparation();cancelAudioPreparation();
  releaseMouse();clearFireInput();keys.clear();
  $('settings').open=false;$('rope-weapon').open=false;
- gamePage.dataset.rush=rushView.id;
+ gamePage.dataset[id]=id==='rush'?rushView.id:'';
  document.documentElement.removeAttribute('data-phosphor');
- updateModeButtons();updateViewButton();rushGame.enter();
+ updateModeButtons();updateViewButton();activeGame.enter();
 }
-function leaveRush(){
- rushGame.leave();rushSelected=false;
- gamePage.removeAttribute('data-rush');
+function leaveGame(){
+ activeGame.leave();delete gamePage.dataset[activeGame.id];activeGame=null;
  document.documentElement.toggleAttribute('data-phosphor',cfg.phosphor);
  reset(selectedMatchMode()==='spectate');resize();render();
  resetPerformanceMonitor();queueAudioPreparation();scheduleStartupPreparation();
@@ -8827,14 +9458,14 @@ $('rope-map').addEventListener('change',e=>{
 for(const button of document.querySelectorAll('.mode-button'))button.addEventListener('click',e=>{
  button.blur();
  if(button.getAttribute('aria-pressed')==='true')return;
- if(button.id==='rush-mode'){
-  enterRush();saveSettings();
+ if(button.id==='rush-mode'||button.id==='platform-mode'){
+  enterGame(button.id==='rush-mode'?'rush':'platform');saveSettings();
  }else{
   ropeModeSelected=button.id==='rope-mode';
-  if(rushSelected){leaveRush();saveSettings();}
+  if(activeGame){leaveGame();saveSettings();}
   else applyMatchMode(button);
  }
- if(e.isTrusted&&(rushSelected||isRopeMode()))unlockAudio();
+ if(e.isTrusted&&(activeGame||isRopeMode()))unlockAudio();
 });
 $('map').addEventListener('change',()=>{
  if(isRopeMode()){$('map').value=mapId;return;}
@@ -8917,7 +9548,9 @@ function restoreSettings(){
   for(const name of ['sound','mobileAutoFire','phosphor',...SETTING_CHECKBOXES])if(typeof saved[name]==='boolean')cfg[name]=saved[name];
   if(VIEW_MODES.includes(saved.view))cfg.view=saved.view;
   const {difficulty,mode}=saved;
-  restoreRush=saved.rush===true;
+  restoreGame=saved.platform===true?'platform':saved.rush===true?'rush':null;
+  const platformOpponent=$('platform-opponent');
+  platformOpponent.value=Array.from(platformOpponent.options).some(o=>o.value===saved.platformOpponent)?saved.platformOpponent:'easy';
   rushView=RUSH_VIEWS.find(view=>view.id===saved.rushView)??RUSH_VIEWS[0];
   if(typeof difficulty==='string'&&Object.hasOwn(BOT_LEVELS,difficulty))cfg.difficulty=difficulty;
   ropeModeSelected=Object.hasOwn(WEAPON_MODE_NAMES,mode);
@@ -8948,7 +9581,8 @@ function mergePresetChanges(presets,slot,values){
 }
 function writeSettings(presets,slot,values){
  const savedValues=slot===null?values:{...values,...presets[slot-1]};
- const saved={values:savedValues,presets,presetSlot:slot,rush:rushSelected,rushView:rushView.id,
+ const saved={values:savedValues,presets,presetSlot:slot,rush:activeGame?.id==='rush',platform:activeGame?.id==='platform',rushView:rushView.id,
+  platformOpponent:$('platform-opponent').value,
   sound:cfg.sound,mobileAutoFire:cfg.mobileAutoFire,map:previousShootingMap??mapId,mode:selectedMatchMode(),shootingMode:$('mode').value,
   ropeWeapon,ropeMap:$('rope-map').value,ropeDifficulty:$('rope-difficulty').value,difficulty:cfg.difficulty,view:cfg.view,phosphor:cfg.phosphor};
  for(const name of SETTING_CHECKBOXES)saved[name]=cfg[name];
@@ -9082,7 +9716,7 @@ window.addEventListener('pagehide',flushSettings);
 // === 15 · Boot and resize ===
 restoreSettings();applyPhosphorMode();refreshInput();resetPerformanceMonitor();
 function resize(){
- if(rushSelected){rushGame.resize();return;}
+ if(activeGame){activeGame.resize();return;}
  const rect=canvas.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
  const widthScale=VIEW_W/Math.max(1,rect.width),distanceScale=VIEW_H/Math.max(1,rect.height);
  const width=Math.round(rect.width*dpr),height=Math.round(rect.height*dpr);
@@ -9102,11 +9736,12 @@ const resizeObserver=new ResizeObserver(entries=>{
 });
 resizeObserver.observe(toolbar,{box:'border-box'});resizeObserver.observe(canvas);
 resizeObserver.observe($('rush-game'));
+resizeObserver.observe($('platform-game'));
 if(navigator.maxTouchPoints>0&&matchMedia('(pointer:coarse)').matches){showTouchControls();moveSource=aimSource='touch';}
 const rangeBoundsTemplate=$('settings-range-bounds');
 for(const input of document.querySelectorAll('.settings-panel input[type=range]'))input.after(rangeBoundsTemplate.content.cloneNode(true));
 reset();resize();initializeLanguage();
-if(restoreRush)enterRush();
+if(restoreGame)enterGame(restoreGame);
 requestAnimationFrame(frame);
 // Let the arena paint before starting optional audio and AI warmup work.
 requestAnimationFrame(()=>requestAnimationFrame(()=>{queueAudioPreparation();scheduleStartupPreparation();}));
