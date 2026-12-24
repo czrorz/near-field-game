@@ -1136,8 +1136,6 @@ const ENGLISH={
  "平局": "Draw",
  "输": "Loss",
  "赢": "Win",
- "你输了": "You lost",
- "你赢了": "You won",
  "青色获胜": "Teal wins",
  "棕色获胜": "Brown wins",
  "再来一局": "Play again",
@@ -1147,8 +1145,6 @@ const ENGLISH={
  "本局用时 {secs} 秒，对手的剩余生命值为 {hp} / {maxHp}。": "Time: {secs} seconds. Opponent health: {hp} / {maxHp}.",
  "本局用时 {secs} 秒，胜方剩余生命值为 {hp} / {maxHp}，双方共发射 {shots} 发。": "Time: {secs} seconds. Winner's health: {hp} / {maxHp}. Total rounds fired: {shots}.",
  "本局平局": "Match drawn",
- "本局获胜": "Match won",
- "本局落败": "Match lost",
  "你的生命值为 {hp} / {maxHp}，对手的生命值为 {enemyHp} / {enemyMaxHp}。": "Your health: {hp} / {maxHp}. Opponent health: {enemyHp} / {enemyMaxHp}.",
  "青色生命值为 {hp} / {maxHp}，棕色生命值为 {enemyHp} / {enemyMaxHp}。": "Teal health: {hp} / {maxHp}. Brown health: {enemyHp} / {enemyMaxHp}.",
  "手柄已连接": "Controller connected",
@@ -2034,14 +2030,14 @@ function finish(won){
  if(state!=='running')return;
  flushSettings();
  const spectating=isSpectatorMode();
- const title=won===null?'平局':spectating?(won?'青色获胜':'棕色获胜'):(won?'你赢了':'你输了');
+ const title=won===null?'平局':spectating?(won?'青色获胜':'棕色获胜'):(won?'赢':'输');
  const values={secs:elapsed.toFixed(1),hp:won?p.hp:enemy?.hp||0,maxHp:won?p.maxHp:enemy?.maxHp??cfg.maxHealth,shots};
  // Freeze the result now; the remaining movement is purely visual.
  ending={age:0,duration:.8,result:won===null?'draw':won?'won':'lost',values,cameraAnchor:p.hp<=0?{x:p.x,y:p.y}:null,
   cameraPosition:p.hp<=0?{x:p.x,y:p.y}:null,
   title,
   copy:won===null?'双方同时倒下。本局用时 {secs} 秒。':spectating?'本局用时 {secs} 秒，胜方剩余生命值为 {hp} / {maxHp}，双方共发射 {shots} 发。':won?'本局用时 {secs} 秒，你的剩余生命值为 {hp} / {maxHp}，共发射 {shots} 发。':'本局用时 {secs} 秒，对手的剩余生命值为 {hp} / {maxHp}。',
-  announcement:spectating?title:won===null?'本局平局':won?'本局获胜':'本局落败',
+  announcement:!spectating&&won===null?'本局平局':title,
   actors:[p,enemy||defeatedEnemy].map(a=>a?{...a,bot:null,salvo:a.salvo?{...a.salvo}:null}:null)};
  beginEnding();
  if(won===true&&!spectating){
@@ -8886,7 +8882,7 @@ function createPlatformGame(worldStep){
   overlay.hidden=!finished&&mode!=='paused';
   if(overlay.hidden)return;
   overlay.dataset.state=mode;
-  $('platform-title').textContent=tr(!finished?'已暂停':hero.hp?'你赢了':bot.hp?'你输了':'平局');
+  $('platform-title').textContent=tr(!finished?'已暂停':hero.hp?'赢':bot.hp?'输':'平局');
   $('platform-continue').textContent=tr(finished?'再来一局':'继续');
  }
  function pause(){
@@ -8921,7 +8917,7 @@ function createPlatformGame(worldStep){
   if(key==='Space')e.preventDefault();
   if(e.repeat)return;
   if(key==='KeyR'||(mode==='finished'&&(key==='Space'||key==='Enter'))){reset();return;}
-  if(key==='KeyP'||(key==='Escape'&&!document.fullscreenElement)){pause();return;}
+  if(key==='Escape'&&!document.fullscreenElement){pause();return;}
   if(key==='KeyF'){$('fullscreen').click();return;}
   if(mode==='paused'||mode==='finished'||(!movement.has(key)&&!directions[key]))return;
   e.preventDefault();
@@ -8950,7 +8946,7 @@ function createPlatformGame(worldStep){
     return;
    }
    // Let the second key complete a diagonal during the opening of a single swing.
-   if(dx&&dy&&cut&&!cut.opener&&!cut.follow&&!cut.hit&&cut.age<.04)aimCut(hero,dx,dy);
+   if(dx&&dy&&cut?.kind==='slash'&&!cut.follow&&!cut.hit&&cut.age<.04)aimCut(hero,dx,dy);
    else queuedCut={dir:[dx,dy],pressedAt:e.timeStamp,ttl:.105};
    return;
   }
@@ -9078,7 +9074,7 @@ function createPlatformGame(worldStep){
   dashBuffer=hero.dash?0:Math.max(0,dashBuffer-STEP);
   followUp(hero);
   if(queuedCut){
-   if(!hero.cooldown&&!hero.stun){slash(hero,queuedCut);queuedCut=null;}
+   if(!hero.cooldown){slash(hero,queuedCut);queuedCut=null;}
    else if((queuedCut.ttl-=STEP)<=0)queuedCut=null;
   }
  }
@@ -9122,7 +9118,7 @@ function createPlatformGame(worldStep){
   if(!easy&&!danger)planBotFollow();
   if(!busy&&!bot.cut?.follow){
    const target=botForecast(level.lead),range=Math.hypot(target.x,target.y);
-   const canJump=bot.jumpWait<=0&&bot.jumpsLeft>0&&(bot.ground||hard&&bot.vy>-150);
+   const canJump=!bot.stun&&bot.jumpWait<=0&&bot.jumpsLeft>0&&(bot.ground||hard&&bot.vy>-150);
    const opening=hero.cooldown>.12&&!hero.stun&&(!hero.cut||hero.cut.age>=hero.cut.duration);
    if(danger){
     jump=canJump&&room<120;
@@ -9156,8 +9152,7 @@ function createPlatformGame(worldStep){
    return;
   }
   let jump=false,dash=false;
-  if(bot.stun)bot.think=0;
-  else if((bot.think-=STEP)<=1e-9){
+  if((bot.think-=STEP)<=1e-9){
    bot.think=level.think;
    ({jump,dash}=decideBot());
   }
@@ -9175,7 +9170,6 @@ function createPlatformGame(worldStep){
    return {x:dx*length,y:dy*length};
   }
   const t=age/cut.duration,sweep=t*t*(6+t*(3*t-8));
-  // Half an ellipse centered on the fighter, with both ends on the rim.
   const phi=cut.arc*(2*sweep-1),along=REACH*Math.cos(phi),across=R*Math.sin(phi);
   return {x:along*dx-across*dy,y:along*dy+across*dx};
  }
@@ -9393,10 +9387,10 @@ function createPlatformGame(worldStep){
   ctx.fillStyle=colors.bg;ctx.fillRect(0,0,VIEW_W,VIEW_H);
   ctx.translate(VIEW_W/2-camera.x,camera.lift);
   drawStage();
-  ctx.save();ctx.beginPath();
-  ctx.rect(-THRUST_REACH,-THRUST_REACH,VIEW_W+2*THRUST_REACH,FLOOR+THRUST_REACH);ctx.clip();
   drawFighter(bot);drawFighter(hero);
   drawTrail(bot);drawTrail(hero);
+  ctx.save();ctx.beginPath();
+  ctx.rect(-THRUST_REACH,-THRUST_REACH,VIEW_W+2*THRUST_REACH,FLOOR+THRUST_REACH);ctx.clip();
   drawLightDust(woundDust,null,0,ctx);
   for(const e of impacts){
    ctx.save();ctx.translate(e.x,e.y);drawImpactParticles(ctx,e,e.age,false,0);ctx.restore();
